@@ -52,7 +52,7 @@ export function TeamSummary({ roster, prev, prevLabel }: { roster: RosterRow[]; 
     <div className="space-y-4">
       <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3 lg:grid-cols-5 2xl:grid-cols-[auto_auto_repeat(7,minmax(0,1fr))]">
         <div><dt className="text-sm text-ink-2"><Term id="pa" full /></dt><dd className="num text-[28px] font-semibold leading-9 tracking-tight">{s("pa")}</dd><dd className="num text-[13px] text-ink-3">{s("pitches")} pitches</dd></div>
-        <div><dt className="text-sm text-ink-2"><Term id="avg" /> / <Term id="obp" /> / <Term id="slg" /></dt><dd className="num whitespace-nowrap text-[28px] font-semibold leading-9 tracking-tight">{s("avg")}<span className="text-ink-3"> / </span>{s("obp")}<span className="text-ink-3"> / </span>{s("slg")}</dd><dd className="num text-[13px] text-ink-3">{readMetric(t, "avg").den} at-bats</dd></div>
+        <div className="max-sm:order-first max-sm:col-span-2"><dt className="text-sm text-ink-2"><Term id="avg" /> / <Term id="obp" /> / <Term id="slg" /></dt><dd className="num whitespace-nowrap text-[28px] font-semibold leading-9 tracking-tight">{s("avg")}<span className="text-ink-3"> / </span>{s("obp")}<span className="text-ink-3"> / </span>{s("slg")}</dd><dd className="num text-[13px] text-ink-3">{readMetric(t, "avg").den} at-bats</dd></div>
         {HEAD.map((m) => cell(m, true))}
       </dl>
       {more ? <dl className="grid grid-cols-2 gap-x-6 gap-y-3 border-t border-line pt-4 sm:grid-cols-4 xl:grid-cols-6">{MORE.map((m) => cell(m, false))}</dl> : null}

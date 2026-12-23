@@ -108,7 +108,7 @@ function Step({ id, hitter, roster, big }: { id: StepId; hitter: string; roster:
   if (id === "decisions") return <DecisionStep hitter={hitter} big={big} />;
   if (id === "sequence") return <Explorer hitter={hitter} compact />;
   if (id === "scout") return <ScoutStep hitter={hitter} big={big} />;
-  if (id === "ask") return <AskPage embedded />;
+  if (id === "ask") return <AskPage embedded hitter={hitter} />;
   return <div className="overflow-x-auto" style={{ zoom: big ? 1.6 : 1.2 }}><ReportSheet hitter={hitter} detailed={false} footer={user.reportFooter} notes={user.reports.find((r) => r.hitter === hitter && r.notes)?.notes ?? ""} /></div>;
 }
 function TeamStep({ big }: { big: boolean }) {
@@ -188,7 +188,7 @@ function Setup({ start, order }: { start: (n: string | null) => void; order: str
   const all = checks.every((c) => c[1] === "ok");
   const mv = (k: number, d: number) => { const l = [...pres.hitters]; [l[k], l[k + d]] = [l[k + d], l[k]]; set({ hitters: l }); };
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-5 px-6 py-8" data-version={version}>
+    <main className="mx-auto w-full max-w-6xl space-y-5 px-6 py-8" data-version={version}>
       <div className="flex flex-wrap items-end justify-between gap-3"><div><h1 className="text-[28px] font-semibold tracking-tight">Presentation mode</h1><p className="text-ink-2">Check the room setup, choose the hitters, then start.</p></div><div className="flex gap-2"><Link href="/" className={btn()}>Exit presentation mode</Link><Button variant="primary" onClick={() => start(order[0] ?? null)} disabled={!order.length}>Start presenting</Button></div></div>
       <div className="grid gap-5 lg:grid-cols-2">
         <Section title="Readiness" sub={all ? "Everything is ready." : "Items marked Check or Problem need a look first."}><ul className="divide-y divide-line">{checks.map(([l, s, d]) => <li key={l} className="flex items-center justify-between gap-3 py-2"><span><span className="font-medium">{l}</span><span className="num block text-sm text-ink-2">{d}</span></span>{word[s]}</li>)}</ul></Section>
@@ -201,6 +201,6 @@ function Setup({ start, order }: { start: (n: string | null) => void; order: str
           <p className="text-sm text-ink-3">Your choices are saved in this browser. Keys: right and left arrows or a clicker change steps, N and P change hitters, 1 to 9 jump, E enlarges, F is fullscreen. To present from another computer, export a backup on the Data page here and restore it there.</p>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

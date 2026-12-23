@@ -6,13 +6,13 @@ import { useInspector } from "@/components/providers/InspectorProvider";
 import { useScan } from "@/components/providers/ScanProvider";
 import { Button, ErrorNote, Tag } from "@/components/ui";
 import { displayName } from "@/lib/baseball";
-import { FINDING_GROUPS, type Counted, type Evidence, type Finding } from "@/lib/scanner";
+import { FINDING_GROUPS, rateLabel, type Counted, type Evidence, type Finding } from "@/lib/scanner";
 import { sqlStr } from "@/lib/stats/filters";
 import { METRICS } from "@/lib/stats/registry";
 
 export const pc = (c: Counted) => (c.den ? `${((c.num / c.den) * 100).toFixed(1)}%` : "—");
 export const pp = (d: number) => `${d >= 0 ? "+" : "−"}${Math.abs(d * 100).toFixed(1)} pp`;
-const TONE: Record<Evidence, "accent" | "neutral" | "warn"> = { Strong: "accent", Moderate: "neutral", Exploratory: "warn" };
+const TONE: Record<Evidence, "solid" | "neutral" | "warn"> = { Strong: "solid", Moderate: "neutral", Exploratory: "warn" };
 const EV_TITLE: Record<Evidence, string> = {
   Strong: "Stands out after correcting for every check in the scan, with 25 or more chances",
   Moderate: "Some support after correction, with 15 or more chances",
@@ -48,7 +48,7 @@ export function FindingRow({ f, showHitter, plain }: { f: Finding; showHitter?: 
         <span className="flex shrink-0 items-center gap-1.5">{f.tone === "strength" ? <Tag tone="good">▲ Strength</Tag> : f.tone === "concern" ? <Tag tone="bad">▼ Concern</Tag> : null}<Tag tone={TONE[f.evidence]} title={EV_TITLE[f.evidence]}>{f.evidence}</Tag></span>
       </div>
       <div className="num mt-1 grid items-center gap-x-5 gap-y-1 text-sm text-ink-2 sm:grid-cols-[minmax(0,1fr)_200px]">
-        <p><strong className="font-semibold text-ink">{pc(f.value)}</strong> ({f.value.num}/{f.value.den}) against {pc(f.comparison)} ({f.comparison.num}/{f.comparison.den}) for {f.comparison.label}. <strong className="whitespace-nowrap font-semibold text-ink">{pp(f.delta)}</strong></p>
+        <p>{rateLabel(f)}<strong className="font-semibold text-ink">{pc(f.value)}</strong> ({f.value.num}/{f.value.den}) against {pc(f.comparison)} ({f.comparison.num}/{f.comparison.den}) for {f.comparison.label}. <strong className="whitespace-nowrap font-semibold text-ink">{pp(f.delta)}</strong></p>
         <RateTrack f={f} />
       </div>
       {f.warning ? <p className="text-sm text-warn">{f.warning}</p> : null}

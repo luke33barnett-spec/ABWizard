@@ -110,9 +110,10 @@ export function LineChart({ series, id, refs = [], marks = [], xLabel, height = 
         {ticks(x0, x1, Math.max(3, Math.floor(width / 130))).filter((t) => Number.isInteger(t)).map((t) => <text key={t} x={X(t)} y={height - 18} textAnchor="middle" fontSize={12} fill="var(--ink-3)">{t}</text>)}
         <text x={(L + width - R) / 2} y={height - 3} textAnchor="middle" fontSize={12} fill="var(--ink-3)">{xLabel}</text>
         {marks.filter((m) => m.x >= x0 && m.x <= x1).map((m, i) => <g key={`${m.x}${i}`}><line x1={X(m.x)} x2={X(m.x)} y1={T} y2={height - B} stroke="var(--warn)" strokeWidth={1.25} /><circle cx={X(m.x)} cy={T} r={5} fill="var(--warn)"><title>{m.label}</title></circle></g>)}
-        {refs.map((r) => <g key={r.label}><line x1={L} x2={width - R} y1={Y(r.value)} y2={Y(r.value)} stroke="var(--ink-2)" strokeWidth={1.5} strokeDasharray="6 4" /><text x={width - R} y={Y(r.value) - 5} textAnchor="end" fontSize={12} fill="var(--ink-2)" stroke="var(--surface)" strokeWidth={3} paintOrder="stroke">{r.label} {fmtValue(id, r.value)}</text></g>)}
+        {refs.map((r) => <line key={r.label} x1={L} x2={width - R} y1={Y(r.value)} y2={Y(r.value)} stroke="var(--ink-2)" strokeWidth={1.5} strokeDasharray="6 4" />)}
         {series.map((s) => <path key={s.name} fill="none" stroke={s.color} strokeWidth={2} strokeLinejoin="round" d={s.points.filter((p) => p.value.value !== null).map((p, i) => `${i ? "L" : "M"}${X(p.x).toFixed(1)} ${Y(p.value.value!).toFixed(1)}`).join("")} />)}
         {series.map((s) => (s.points.length === 1 ? <circle key={s.name} cx={X(s.points[0].x)} cy={Y(s.points[0].value.value!)} r={4} fill={s.color} /> : null))}
+        {refs.map((r) => <text key={r.label} x={width - R} y={Y(r.value) - 5} textAnchor="end" fontSize={12} fill="var(--ink-2)" stroke="var(--surface)" strokeWidth={3} paintOrder="stroke">{r.label} {fmtValue(id, r.value)}</text>)}
         {at?.length ? <line x1={X(at[0].p!.x)} x2={X(at[0].p!.x)} y1={T} y2={height - B} stroke="var(--ink-3)" /> : null}
         {at?.map(({ s, p }) => <circle key={s.name} cx={X(p!.x)} cy={Y(p!.value.value!)} r={5} fill={s.color} stroke="var(--surface)" strokeWidth={2} />)}
       </svg>

@@ -43,7 +43,7 @@ export function ReportsPage() {
   };
   const charts: [string, string][] = [["Hitter DNA percentiles", "Hitter DNA"], ["Rate by count", "Swing rate by count"], ["Chased", "Chase locations"], ["Strikes taken", "Strikes taken"], ...(detailed ? ([["Rolling Chase Rate", "Rolling chase rate"], ["Rolling Whiff Rate", "Rolling whiff rate"]] as [string, string][]) : [])];
   const png = async (label: string, title: string) => {
-    const svg = [...document.querySelectorAll<SVGSVGElement>("[data-sheet] svg[data-chart]")].find((s) => s.getAttribute("aria-label")?.startsWith(label));
+    const svg = [...document.querySelectorAll<SVGSVGElement>("[data-sheet] svg[data-chart]")].find((s) => s.getClientRects().length > 0 && s.getAttribute("aria-label")?.startsWith(label));
     if (!svg) return setNotice("That chart is not on this report.");
     try {
       saveBlob(await svgToPng(svg, `${displayName(hitter)}: ${title}`, `${teamLabel} · ${periodText} · imported tracking data`, 3), `${displayName(hitter)}-${title}`.replace(/[^\w]+/g, "-").toLowerCase() + ".png");

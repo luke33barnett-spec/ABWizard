@@ -13,6 +13,7 @@ import { useQuery, useRoster, useSplits } from "@/hooks/useQuery";
 import { COUNTS, displayName, fmtDate } from "@/lib/baseball";
 import { matesOf, SIDE_LABEL, type RosterRow, type Split } from "@/lib/profile";
 import { buildReport, type ReportItem } from "@/lib/report";
+import { rateLabel } from "@/lib/scanner";
 import { describeFilter } from "@/lib/stats/filters";
 import { fmtDiff, fmtMetric, fmtValue, METRICS, readMetric, type MetricId } from "@/lib/stats/registry";
 import { rolling } from "@/lib/stats/rolling";
@@ -121,22 +122,22 @@ function Sheet({ hitter, detailed, footer, notes, onNotes, onReady, roster, me }
               <H>Primary development opportunities</H><Items list={r.development} none={none} />
               <H>Count tendencies</H><Items list={r.counts} none={none} />
               <H>Sequence findings</H><Items list={r.sequences} none={none} />
-              {level < 3 ? <><H>Recent development</H><p className="num text-[10.5px] text-ink-3">{sides ? `${sides.bLabel} against ${sides.aLabel.toLowerCase()}` : ""}</p>{r.trends.slice(0, limit).map((t) => <p key={t} className="num">{t}</p>)}</> : null}
+              <H>Pitch types</H><Grid head="Pitch" rows={pitchTypeRows} splits={types.splits} metrics={["pitches", "swing", "chase", "whiff", "hard_hit"]} />
+              <H>Two-strike approach</H>
+              {r.twoStrike.length ? <ul className="num space-y-0.5">{r.twoStrike.map((i) => <li key={i.key}><strong className="font-semibold">{i.observed}</strong> {level < 1 ? i.evidence : ""}</li>)}</ul> : <p className="text-ink-2">Too few two-strike pitches to describe.</p>}
+              {level < 3 ? <><H>Recent development</H><p className="num text-[10.5px] text-ink-3">{sides ? `${sides.bLabel} against ${sides.aLabel.replace(/^P/, "p")}` : ""}</p>{r.trends.slice(0, limit).map((t) => <p key={t} className="num">{t}</p>)}</> : null}
+              {r.video.length && level < 4 ? <><H>Suggested video review</H><ul className="num list-disc pl-4">{r.video.slice(0, level < 1 ? 3 : 2).map((i) => <li key={i.key}>{i.finding ? `${i.finding.value.den} ${METRICS[i.finding.metric].unit} in ${i.finding.pas} plate appearances: ` : ""}{i.observed}</li>)}</ul></> : null}
             </div>
             <div>
               <H>Hitter DNA</H><MiniDna hitter={hitter} roster={roster} minPA={filters.minPA} />
               <p className="text-[10px] text-ink-3">Percentile among hitters in the imported data with {filters.minPA}+ PA. Longer is better.</p>
               <H>Swing rate by count</H>{counts.splits ? <MiniCounts splits={counts.splits} metric="swing" minN={filters.minN} /> : null}
               <p className="text-[10px] text-ink-3">Amber: swings more than teammates. Blue: less. Dashed: under {filters.minN} pitches.</p>
-              <H>Pitch types</H><Grid head="Pitch" rows={pitchTypeRows} splits={types.splits} metrics={["pitches", "swing", "chase", "whiff", "hard_hit"]} />
-              <H>Two-strike approach</H>
-              {r.twoStrike.length ? <ul className="num space-y-0.5">{r.twoStrike.map((i) => <li key={i.key}><strong className="font-semibold">{i.observed}</strong> {level < 1 ? i.evidence : ""}</li>)}</ul> : <p className="text-ink-2">Too few two-strike pitches to describe.</p>}
               <H>Chase and freeze locations</H>
-              <div className="grid grid-cols-2 gap-2">{([["Chased", chase], ["Strikes taken", froze]] as const).map(([t, l]) => <figure key={t}><figcaption className="num text-center text-[10.5px]"><strong className="font-semibold">{t}</strong> ({l.length})</figcaption><div className={cn("mx-auto", level >= 2 ? "max-w-[112px]" : "max-w-[136px]")}><StrikeZonePlot pitches={l} side={side} title={t} /></div></figure>)}</div>
+              <div className="grid grid-cols-2 gap-2">{([["Chased", chase], ["Strikes taken", froze]] as const).map(([t, l]) => <figure key={t}><figcaption className="num text-center text-[10.5px]"><strong className="font-semibold">{t}</strong> ({l.length})</figcaption><div className={cn("mx-auto", level >= 2 ? "max-w-[150px]" : "max-w-[165px]")}><StrikeZonePlot pitches={l} side={side} title={t} /></div></figure>)}</div>
               <PitchLegend className="justify-center gap-x-2! text-[9.5px]! [&>span:nth-child(n+4)]:hidden" />
             </div>
           </div>
-          {r.video.length && level < 4 ? <><H>Suggested video review</H><ul className="num list-disc pl-4">{r.video.slice(0, level < 1 ? 3 : 2).map((i) => <li key={i.key}>{i.finding ? `${i.finding.value.den} ${METRICS[i.finding.metric].unit} in ${i.finding.pas} plate appearances: ` : ""}{i.observed}</li>)}</ul></> : null}
         </div></div>
         <section className="mt-2 h-[78px] shrink-0"><H>Coach notes</H>
           {onNotes ? <textarea value={notes} onChange={(e) => onNotes(e.target.value)} maxLength={600} placeholder="Type notes here. They print with the report." aria-label={`Coach notes for ${name}`} className="block h-[54px] w-full resize-none rounded border border-line bg-surface px-1.5 py-1 text-[11.5px] leading-[1.3] placeholder:text-ink-3 print:hidden" /> : null}
@@ -155,29 +156,25 @@ function Detail({ hitter, footer, name, head, counts, types, per, items, chips }
   const sides = per ? cutRows(per, { kind: "recent", n: 50 }) : null;
   const countRows: SplitRow[] = COUNTS.map((c) => ({ key: c, label: c, cond: "", title: c }));
   const seqRows: SplitRow[] = FAMS.flatMap((a) => FAMS.map((b) => ({ key: `${a}|${b}`, label: `${a} → ${b}`, cond: "", title: "" })));
-  const mates = (rows: SplitRow[], s: Map<string, Split> | null, m: MetricId) => rows.filter((r) => s?.get(r.key)?.me).map((r) => { const x = s!.get(r.key)!, a = readMetric(x.me, m), b = readMetric(x.mates, m); return { r, a, b, d: a.value === null || b.value === null ? null : a.value - b.value }; });
   return (
     <>
       <Page footer={footer} name={name} page={2} of={3}>
         {head(`Counts and pitch types · ${chips}`)}
-        <div className="min-h-0 flex-1">
+        <div className="min-h-0 flex-1 [&_td]:py-px! [&_table]:leading-[1.25]">
           <H>Every count</H><Grid head="Count" rows={countRows} splits={counts} metrics={CT} />
-          <H>Count groups</H><Grid head="Group" rows={bucketRows} splits={bucket.splits} metrics={PT} />
+          <H>Count groups and pitcher hand</H><Grid head="Situation" rows={[...bucketRows, ...handRows]} splits={bucket.splits && hand.splits ? new Map([...bucket.splits, ...hand.splits]) : null} metrics={PT} />
           <H>Pitch types</H><Grid head="Pitch" rows={pitchTypeRows} splits={types} metrics={PT} />
-          <H>Pitcher hand</H><Grid head="Pitcher" rows={handRows} splits={hand.splits} metrics={PT} />
           <H>After the previous pitch</H><Grid head="Previous → this pitch" rows={seqRows} splits={seq.splits} metrics={["pitches", "swing", "chase", "whiff"]} />
           <p className="mt-1.5 text-[10px] text-ink-3">Italic gray: sample under the minimum for that statistic.</p>
-          <H>Chase rate against teammates, by pitch</H>
-          <ul className="num grid grid-cols-2 gap-x-6">{mates(pitchTypeRows, types, "chase").filter((x) => x.d !== null).map((x) => <li key={x.r.key} className="flex justify-between border-b border-line py-0.5"><span>{x.r.label}</span><span>{fmtMetric(x.a)}, {fmtDiff("chase", x.d)}</span></li>)}</ul>
         </div>
       </Page>
       <Page footer={footer} name={name} page={3} of={3}>
         {head(`Trends and findings · ${chips}`)}
         <div className="min-h-0 flex-1">
           <div className="grid grid-cols-2 gap-5">{(["chase", "whiff"] as const).map((m) => <div key={m}><H>{METRICS[m].name}, rolling 50 PA</H>{per ? <LineChart id={m} title={`Rolling ${METRICS[m].name}`} height={170} xLabel="Plate appearance" series={[{ name: name, color: "var(--mark)", points: rolling(per, m, 50).map((q) => ({ x: q.at, value: q.value, date: q.date })) }]} /> : null}</div>)}</div>
-          {sides ? <><H>{sides.aLabel} and {sides.bLabel.toLowerCase()}</H><table className="num w-full text-right text-[11px] [&_td]:py-[2px]"><thead><tr className="border-b border-line-strong text-ink-2"><th className="text-left font-medium">Statistic</th><th className="font-medium">{sides.aLabel}</th><th className="font-medium">{sides.bLabel}</th><th className="font-medium">Change</th></tr></thead><tbody>{changes(sides).map((c) => <tr key={c.metric} className="border-b border-line"><td className="text-left">{METRICS[c.metric].name}</td><td>{fmtMetric(c.a)}</td><td>{fmtMetric(c.b)}</td><td className={c.clear && c.enough ? "font-semibold" : ""}>{fmtDiff(c.metric, c.diff)}</td></tr>)}</tbody></table><p className="mt-1 text-[10px] text-ink-3">Bold: larger than chance usually produces.</p></> : null}
+          {sides ? <><H>{sides.aLabel} and {sides.bLabel.replace(/^L/, "l")}</H><table className="num w-full text-right text-[11px] [&_td]:py-[2px]"><thead><tr className="border-b border-line-strong text-ink-2"><th className="text-left font-medium">Statistic</th><th className="font-medium">{sides.aLabel}</th><th className="font-medium">{sides.bLabel}</th><th className="font-medium">Change</th></tr></thead><tbody>{changes(sides).map((c) => <tr key={c.metric} className="border-b border-line"><td className="text-left">{METRICS[c.metric].name}</td><td>{fmtMetric(c.a)}</td><td>{fmtMetric(c.b)}</td><td className={c.clear && c.enough ? "font-semibold" : ""}>{fmtDiff(c.metric, c.diff)}</td></tr>)}</tbody></table><p className="mt-1 text-[10px] text-ink-3">Bold: larger than chance usually produces.</p></> : null}
           <H>Auto-Scout findings</H>
-          {items.length ? <ul className="num space-y-1.5">{items.map((f) => <li key={f.id}><strong className="font-semibold">{f.headline}.</strong> {((f.value.num / f.value.den) * 100).toFixed(1)}% ({f.value.num}/{f.value.den}) against {((f.comparison.num / f.comparison.den) * 100).toFixed(1)}% ({f.comparison.num}/{f.comparison.den}) for {f.comparison.label}. {f.evidence} evidence. <span className="text-ink-3">Review: </span>{f.review}</li>)}</ul> : <p className="text-ink-2">Nothing beyond chance.</p>}
+          {items.length ? <ul className="num space-y-1.5">{items.map((f) => <li key={f.id}><strong className="font-semibold">{f.headline}.</strong> {rateLabel(f)}{((f.value.num / f.value.den) * 100).toFixed(1)}% ({f.value.num}/{f.value.den}) against {((f.comparison.num / f.comparison.den) * 100).toFixed(1)}% ({f.comparison.num}/{f.comparison.den}) for {f.comparison.label}. {f.evidence} evidence. <span className="text-ink-3">Review: </span>{f.review}</li>)}</ul> : <p className="text-ink-2">Nothing beyond chance.</p>}
         </div>
       </Page>
     </>

@@ -219,10 +219,14 @@ export function fmtMetric(v: MetricValue): string {
   return s ? `${fmtValue(v.id, v.value)} ${s}` : fmtValue(v.id, v.value);
 }
 
+const SMALLEST = { pct: 0.0005, pp: 0.0005, avg: 0.0005, mph: 0.05, deg: 0.05, int: 0.5 } as const;
+/** A gap that prints as 0.0 is not better or worse. */
+const roundsToZero = (id: MetricId, d: number) => Math.abs(d) < SMALLEST[METRICS[id].format];
+
 /** Difference between two values of one metric, in that metric's own unit. */
 export function fmtDiff(id: MetricId, d: number | null | undefined): string {
   if (d === null || d === undefined || !Number.isFinite(d)) return "—";
-  const sign = d >= 0 ? "+" : "−";
+  const sign = roundsToZero(id, d) ? "" : d >= 0 ? "+" : "−";
   const a = Math.abs(d);
   switch (METRICS[id].format) {
     case "pct":
@@ -242,7 +246,7 @@ export function fmtDiff(id: MetricId, d: number | null | undefined): string {
 /** +1 better for the hitter, -1 worse, 0 descriptive or no difference. */
 export function evaluate(id: MetricId, diff: number | null | undefined): -1 | 0 | 1 {
   const dir = METRICS[id].direction;
-  if (!diff || dir === "neutral") return 0;
+  if (!diff || dir === "neutral" || roundsToZero(id, diff)) return 0;
   return (diff > 0) === (dir === "higher") ? 1 : -1;
 }
 

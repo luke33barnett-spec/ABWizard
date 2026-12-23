@@ -111,6 +111,17 @@ describe("names", () => {
   test("“he” without an open hitter asks who", () => assert.equal(parseQuestion("What is his whiff rate?", { ...ENV, selected: null }).status, "clarify"));
 });
 
+test("“his” after a team ranking asks who, instead of ranking the team again", () => {
+  const q = parse("Who has the lowest chase rate?");
+  const r = parseQuestion("What is his launch angle on breaking balls?", { ...ENV, selected: null }, { previous: q });
+  assert.equal(r.status, "clarify");
+  check("his whiff rate", { intent: "stat", players: ["Vance, Eli"], metrics: ["whiff"], filter: {} }, parse("What is his whiff rate?", q));
+});
+test("words that were not understood are named in the answer's notes", () => {
+  const r = parseQuestion("What is Vance's chase rate purple?", ENV);
+  assert.ok(r.status === "ok" && r.notes.some((n) => /did not understand “purple”/.test(n)), JSON.stringify(r));
+});
+
 describe("questions the data cannot answer", () => {
   for (const q of ["What will Vance hit next season?", "barrel rate for Vance", "What is Vance's wOBA?", "Who should start tomorrow?", "How does Vance's chase rate compare to the SEC average?", "Vance bat speed", "What is our pitching staff's ERA?"])
     test(q, () => {

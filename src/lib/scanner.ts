@@ -103,7 +103,7 @@ const PROBES: Probe[] = [
   { id: "type-whiff", topic: "pitch-type", metric: "whiff", primary: "peer", dims: ["pitch_type"], minDen: 15, selfScope: "TRUE", subject: ([t]) => ptype(t), family: ([t]) => `whiff|${t}`, review: ([t]) => watch(`his timing and swing path on the ${ptype1(t)}`) },
   { id: "hand-type-whiff", topic: "pitch-type", metric: "whiff", primary: "peer", dims: ["pitcher_throws", "pitch_type"], minDen: 15, selfDims: [1], selfScope: "TRUE", subject: ([h, t]) => `${ptype(t)} from ${h}HP`, family: ([, t]) => `whiff|${t}`, review: ([h, t]) => watch(`how he sees the ${ptype1(t)} out of a ${h}HP's hand`) },
   { id: "two-strike-whiff", topic: "pitch-type", metric: "whiff", primary: "peer", scope: "two_strikes", dims: ["pitch_type"], selfDims: [0], selfScope: "TRUE", subject: ([t]) => `${ptype(t)} with two strikes`, family: ([t]) => `whiff|${t}`, review: ([t]) => watch(`his two-strike approach to the ${ptype1(t)}`) },
-  { id: "two-strike-foul", topic: "pitch-type", metric: "foul", primary: "peer", scope: "two_strikes", dims: ["pitch_group"], selfDims: [0], selfScope: "TRUE", subject: ([g]) => `two-strike ${group(g)}`, review: () => watch("how he extends two-strike at-bats") },
+  { id: "two-strike-foul", topic: "contact", metric: "foul", primary: "peer", scope: "two_strikes", dims: ["pitch_group"], selfDims: [0], selfScope: "TRUE", subject: ([g]) => `two-strike ${group(g)}`, review: () => watch("how he extends two-strike at-bats") },
   // Chase
   { id: "bucket-group-chase", topic: "chase", metric: "chase", primary: "peer", dims: ["count_bucket", "pitch_group"], selfDims: [1], selfScope: "TRUE", subject: ([b, g]) => `${group(g)} out of the zone ${bucketPhrase[b] ?? b}`, family: ([b, g]) => `chase|${g}|${b}`, review: () => watch("where those pitches started and when he committed") },
   { id: "hand-group-chase", topic: "chase", metric: "chase", primary: "peer", dims: ["pitcher_throws", "pitch_group"], selfDims: [1], selfScope: "TRUE", subject: ([h, g]) => `${group(g)} out of the zone from ${h}HP`, review: ([h]) => watch(`what he sees from ${h}HP`) },
@@ -232,13 +232,16 @@ function aggSql(a: Agg, table: string): string {
 const pc = (c: Counted) => `${((c.num / c.den) * 100).toFixed(1)}%`;
 const inverse = (c: Counted): Counted => ({ num: c.den - c.num, den: c.den });
 
+/** Names the statistic when the headline states its opposite ("Takes 95%" from a 5% swing rate). */
+export const rateLabel = (f: Pick<Finding, "headline" | "value" | "metric">): string => (f.headline.includes(pc(f.value)) || !f.value.num ? "" : `${METRICS[f.metric].name} `);
+
 /** Says the finding in the direction a coach would: "takes" when swing rate is low, and so on. */
 function headline(metric: MetricId, high: boolean, s: string, v: Counted): string {
   switch (metric) {
     case "swing": return high ? `Swings at ${pc(v)} of ${s}` : `Takes ${pc(inverse(v))} of ${s}`;
     case "freeze": case "heart_take": return high ? `Takes ${pc(v)} of ${s}` : `Swings at ${pc(inverse(v))} of ${s}`;
-    case "chase": return high ? `Chases ${pc(v)} of ${s}` : `Chases only ${pc(v)} of ${s}`;
-    case "whiff": return high ? `Misses on ${pc(v)} of swings at ${s}` : `Misses on only ${pc(v)} of swings at ${s}`;
+    case "chase": return high ? `Chases ${pc(v)} of ${s}` : v.num ? `Chases only ${pc(v)} of ${s}` : `Chased none of ${v.den} ${s}`;
+    case "whiff": return high ? `Misses on ${pc(v)} of swings at ${s}` : v.num ? `Misses on only ${pc(v)} of swings at ${s}` : `Missed on none of ${v.den} swings at ${s}`;
     case "foul": return high ? `Fouls off ${pc(v)} of swings at ${s}` : `Fouls off only ${pc(v)} of swings at ${s}`;
     case "hard_hit": return high ? `Hits ${pc(v)} of ${s} at 95+ mph` : `Hits only ${pc(v)} of ${s} at 95+ mph`;
     case "weak_contact": return high ? `Weak contact on ${pc(v)} of ${s}` : `Weak contact on only ${pc(v)} of ${s}`;

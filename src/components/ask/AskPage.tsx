@@ -18,7 +18,7 @@ import { cn } from "@/lib/utils";
 
 interface Turn { id: number; text: string; outcome: ParseOutcome | null; answer: Answer | null; error: string | null }
 
-export function AskPage({ embedded }: { embedded?: boolean }) {
+export function AskPage({ embedded, hitter }: { embedded?: boolean; hitter?: string | null }) {
   const { filter, filters, periodText, teamLabel, hitters, run, askEnv, user, updateUser } = useData();
   const router = useRouter();
   const [text, setText] = useState("");
@@ -33,7 +33,7 @@ export function AskPage({ embedded }: { embedded?: boolean }) {
   const seq = useRef(0);
   const input = useRef<HTMLInputElement>(null);
   const listId = useId();
-  const selected = he ?? user.recents.find((r) => hitters.some((h) => h.name === r)) ?? null;
+  const selected = he ?? hitter ?? user.recents.find((r) => hitters.some((h) => h.name === r)) ?? null;
   const star = displayName(selected ?? hitters.find((h) => h.ours)?.name ?? hitters[0]?.name);
   const examples = useMemo(() => {
     const [a, b] = hitters.filter((h) => h.ours).slice(0, 2).map((h) => displayName(h.name));
@@ -51,6 +51,9 @@ export function AskPage({ embedded }: { embedded?: boolean }) {
     try {
       turn.answer = await answerQuestion(query, { run, base: filter, baseLabel: periodText, teamLabel, minPA: filters.minPA, minN: filters.minN, teamPlayers: hitters.filter((h) => filters.team === "ALL" || h.team === filters.team).map((h) => h.name) });
       setPrev(turn.answer.query);
+      // "He" in the next question is whoever this answer was about.
+      const about = turn.answer.query.players[0] ?? (turn.answer.query.intent === "leaderboard" ? turn.answer.table?.rows[0]?.hitter : undefined);
+      if (about) setHe(about);
       setDraft(turn.answer.query);
     } catch (e) {
       turn.error = e instanceof Error ? e.message : String(e);

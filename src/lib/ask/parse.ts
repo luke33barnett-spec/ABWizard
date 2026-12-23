@@ -491,7 +491,9 @@ export function parseQuestion(question: string, env: AskEnv, opts: ParseOptions 
   // ---- follow-up? ----
   const opener = /^ (?:and |ok(?:ay)? |now |so |then )*(?:what about|how about|and|only|just|but|now|same|what if|compare (?:him|her|them|that|it|this|to|with)|versus|against|with|in|on|for|show|by|last|over|since|vs)\b/.test(full);
   const complete = (metrics.length > 0 || improving || wantsSequence || bundle) && (who.players.length > 0 || isWho || teamWord);
-  const followUp = Boolean(prev) && !search && (!complete || (opener && !isWho)) && !/\b(report|difference between|define|mean)\b/.test(full) && (has(filter) || metrics.length > 0 || who.players.length > 0 || periods.length > 0 || splitBy !== undefined || (teamWord && opener));
+  // "his whiff rate" after a team ranking names one hitter, so it is a new question about him, not another ranking.
+  const oneHitter = PRONOUN_ONE.test(full) && !who.players.length && !prev?.players.length && metrics.length > 0;
+  const followUp = Boolean(prev) && !oneHitter && !search && (!complete || (opener && !isWho)) && !/\b(report|difference between|define|mean)\b/.test(full) && (has(filter) || metrics.length > 0 || who.players.length > 0 || periods.length > 0 || splitBy !== undefined || (teamWord && opener));
 
   let players = who.players;
   if (!players.length && pronoun && !followUp && !isWho) {
@@ -506,7 +508,7 @@ export function parseQuestion(question: string, env: AskEnv, opts: ParseOptions 
     const w = leftover.join(" ");
     return { status: "clarify", prompt: `I did not recognize “${w}”. If that is a hitter, no one by that name is in the imported data.`, partial: { metrics, filter }, options: [ask("Answer for the whole team", raw.replace(nameRe(leftover[0]), (_, p: string | undefined) => `the team${p ?? ""}`)), ...env.players.filter((e) => e.ours).slice(0, 5).map((e) => ask(displayName(e.name), raw.replace(nameRe(leftover[0]), (_, p: string | undefined) => `${displayName(e.name)}${p ?? ""}`)))] };
   }
-  if (leftover.length) notes.push(`Not used: “${leftover.join(" ")}”.`);
+  if (leftover.length) notes.push(`I did not understand “${leftover.join(" ")}”, so this answer does not take it into account.`);
   const strangers = who.players.length ? [] : unknownNames(who.rest).filter((n) => !env.customPeriods.some((p) => p.name.toLowerCase().includes(n.toLowerCase())));
   if (strangers.length && !followUp && !isWho) {
     const s = strangers.join(" ");

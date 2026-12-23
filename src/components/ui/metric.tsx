@@ -37,7 +37,7 @@ export function Val({ v, sample = true, className, stack }: { v: MetricValue; sa
   return (
     <span className={cn("num", low && "text-ink-2", stack && "inline-flex flex-col items-end leading-tight", className)} title={`${METRICS[v.id].name}: ${fmtMetric(v)}${low ? ` · small sample, flagged under ${METRICS[v.id].minSample} ${METRICS[v.id].unit}` : ""}`}>
       <span className={low ? "italic" : undefined}>{fmtValue(v.id, v.value)}</span>
-      {sample && METRICS[v.id].kind !== "count" && v.value !== null ? <span className="text-[12px] text-ink-3">{stack ? "" : " "}{METRICS[v.id].kind === "composite" && v.id !== "iso" ? `(${v.den} ${METRICS[v.id].level === "pa" ? "PA" : "min"})` : fmtSample(v).replace(/ tracked balls in play/, " BIP")}</span> : null}
+      {sample && METRICS[v.id].kind !== "count" && v.value !== null ? <span className="text-[12px] text-ink-3">{stack ? "" : " "}{METRICS[v.id].kind === "composite" && v.id !== "iso" ? `${v.id === "ops" ? `(${v.parts![0].den} PA)` : `(${v.parts!.map((p) => p.den).join(" and ")})`}` : fmtSample(v).replace(/ tracked balls in play/, " BIP")}</span> : null}
     </span>
   );
 }

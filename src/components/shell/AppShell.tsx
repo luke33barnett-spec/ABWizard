@@ -107,7 +107,7 @@ function Gate() {
     return (
       <Problem title="Your saved data is still here, but it could not be opened">
         <p>{error}</p>
-        <p>Nothing was deleted, and importing is paused so the saved copy cannot be overwritten. Try again first. If that fails, download the saved copy, then use the Data page to clear it and import your files.</p>
+        <p>Nothing was deleted, and importing is paused so the saved copy cannot be overwritten. Try again first. If that fails, download the saved copy, then restore a backup on the Data page, or clear the damaged data there and import your CSV files.</p>
         <div className="flex flex-wrap gap-2 pt-2"><Button variant="primary" onClick={retryBoot}>Try again</Button><Button onClick={downloadRaw}>Download the saved copy</Button><Link href="/data" className={btn("ghost")}>Data page</Link></div>
       </Problem>
     );

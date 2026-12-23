@@ -190,7 +190,12 @@ function wrap(db: AsyncDuckDB, conn: AsyncDuckDBConnection): BrowserDb {
       const v3 = await idbGet<Snapshot>(SNAPSHOT_KEY);
       const snap = v3?.csv?.byteLength ? v3 : await idbGet<Snapshot>(V1_SNAPSHOT_KEY);
       if (!snap?.csv?.byteLength) return { restored: false, reports: [], savedAt: null, migrated: false };
-      await loadCsv(snap.gz ? await gunzip(new Uint8Array(snap.csv)) : new Uint8Array(snap.csv), identity);
+      const csv = snap.gz
+        ? await gunzip(new Uint8Array(snap.csv)).catch(() => {
+            throw new Error("The saved copy in this browser is damaged or incomplete.");
+          })
+        : new Uint8Array(snap.csv);
+      await loadCsv(csv, identity);
       return { restored: true, reports: snap.reports ?? [], savedAt: snap.savedAt ?? null, migrated: !v3?.csv?.byteLength };
     },
     loadCsv,

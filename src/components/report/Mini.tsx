@@ -30,7 +30,7 @@ export function MiniDna({ hitter, roster, minPA }: { hitter: string; roster: Ros
 
 /** Count grid: rate, number of pitches, and color for the gap to teammates. */
 export function MiniCounts({ splits, metric, minN }: { splits: Map<string, Split>; metric: MetricId; minN: number }) {
-  const cw = 70, ch = 38, L = 38, T = 16;
+  const cw = 70, ch = 33, L = 38, T = 16;
   return (
     <svg data-chart viewBox={`0 0 ${L + cw * 4} ${T + ch * 3}`} className="block w-full" role="img" aria-label="Rate by count">
       {[0, 1, 2, 3].map((b) => <text key={b} x={L + b * cw + cw / 2} y={11} fontSize={10} textAnchor="middle" fill="var(--ink-2)">{b} balls</text>)}
@@ -42,8 +42,8 @@ export function MiniCounts({ splits, metric, minN }: { splits: Map<string, Split
         return (
           <g key={c}>
             <rect x={x + 1} y={y + 1} width={cw - 2} height={ch - 2} rx={3} fill={low || t.value === null ? "transparent" : diffFill(metric, v.value! - t.value)} stroke="var(--line-strong)" strokeWidth={0.75} strokeDasharray={low ? "3 3" : undefined} />
-            <text x={x + cw / 2} y={y + 18} fontSize={13} fontWeight={650} textAnchor="middle" fill={low ? "var(--ink-3)" : "var(--ink)"}>{v.value === null ? "—" : `${Math.round(v.value * 100)}%`}</text>
-            <text x={x + cw / 2} y={y + 31} fontSize={9.5} textAnchor="middle" fill="var(--ink-2)">{v.num}/{v.den}</text>
+            <text x={x + cw / 2} y={y + 15} fontSize={13} fontWeight={650} textAnchor="middle" fill={low ? "var(--ink-3)" : "var(--ink)"}>{v.value === null ? "—" : `${Math.round(v.value * 100)}%`}</text>
+            <text x={x + cw / 2} y={y + 27} fontSize={9.5} textAnchor="middle" fill="var(--ink-2)">{v.num}/{v.den}</text>
           </g>
         );
       })}

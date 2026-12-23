@@ -21,7 +21,7 @@ const Ctx = createContext<ScanCtx | null>(null);
 /** One team-wide scan per dataset + filters, kept while moving between pages and across visits. */
 export function ScanProvider({ children }: { children: ReactNode }) {
   const { db, version, where, filters, status } = useData();
-  const key = `3|${version}|${filters.minN}|${where}`;
+  const key = `4|${version}|${filters.minN}|${where}`;
   const [saved, setSaved] = useState<Saved>([]);
   const [live, setLive] = useState<{ key: string; progress: ScanProgress | null; error: string | null } | null>(null);
   const ctrl = useRef<AbortController | null>(null);

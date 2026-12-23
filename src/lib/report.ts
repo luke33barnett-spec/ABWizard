@@ -6,7 +6,7 @@
 import { displayName } from "@/lib/baseball";
 import { DNA_BARS, percentile, type Trait } from "@/lib/dna";
 import { matesOf, type RosterRow } from "@/lib/profile";
-import type { Finding } from "@/lib/scanner";
+import { rateLabel, type Finding } from "@/lib/scanner";
 import { enough, evaluate, fmtDiff, fmtMetric, fmtValue, METRICS, readMetric, type MetricId } from "@/lib/stats/registry";
 import { describeChanges, type Change, type Sides } from "@/lib/trends";
 
@@ -43,7 +43,7 @@ export interface ReportInput {
 }
 const pc = (c: { num: number; den: number }) => `${((c.num / c.den) * 100).toFixed(1)}% (${c.num}/${c.den})`;
 export function fromFinding(f: Finding): ReportItem {
-  return { key: f.id, observed: `${f.headline}.`, evidence: `${pc(f.value)} against ${pc(f.comparison)} for ${f.comparison.label}. ${f.evidence} evidence${f.warning ? "; small sample" : ""}.`, review: f.review, finding: f };
+  return { key: f.id, observed: `${f.headline}.`, evidence: `${rateLabel(f)}${pc(f.value)} against ${pc(f.comparison)} for ${f.comparison.label}. ${f.evidence} evidence${f.warning ? "; small sample" : ""}.`, review: f.review, finding: f };
 }
 const REVIEW: Partial<Record<MetricId, [good: string, bad: string]>> = {
   chase: ["Keep the current zone plan; check it holds with two strikes.", "Review the pitches he chased by count and type."],
@@ -71,7 +71,7 @@ export function buildReport(i: ReportInput): ReportContent {
   const ranks = DNA_BARS.map((d) => ({ ...d, p: percentile(i.roster, i.hitter, d.metric, i.minPA) })).filter((x) => x.p.pct !== null && METRICS[x.metric].direction !== "neutral");
   const rankItem = (x: (typeof ranks)[number], good: boolean): ReportItem => {
     const t = readMetric(mates, x.metric);
-    return { key: `dna:${x.metric}`, observed: `${METRICS[x.metric].name} of ${fmtValue(x.metric, x.p.value.value)} is among the ${good ? "best" : "lowest-ranked"} on the roster.`, evidence: `${fmtMetric(x.p.value)} against ${fmtMetric(t)} for teammates (${fmtDiff(x.metric, x.p.value.value! - t.value!)}). Percentile ${Math.round(x.p.pct!)} of ${x.p.group} hitters.`, review: REVIEW[x.metric]?.[good ? 0 : 1] ?? "Review the matching pitches.", finding: null };
+    return { key: `dna:${x.metric}`, observed: `${METRICS[x.metric].name} of ${fmtValue(x.metric, x.p.value.value)} is among the ${good ? "best" : "lowest-ranked"} on the roster.`, evidence: `${fmtMetric(x.p.value)} against ${fmtMetric(t)} for teammates (${fmtDiff(x.metric, x.p.value.value! - t.value!)}). Percentile ${Math.round(x.p.pct!)} among ${x.p.group} hitters.`, review: REVIEW[x.metric]?.[good ? 0 : 1] ?? "Review the matching pitches.", finding: null };
   };
   const good = ranks.filter((x) => x.p.pct! >= 70).sort((a, b) => b.p.pct! - a.p.pct!).map((x) => rankItem(x, true));
   const bad = ranks.filter((x) => x.p.pct! <= 30).sort((a, b) => a.p.pct! - b.p.pct!).map((x) => rankItem(x, false));

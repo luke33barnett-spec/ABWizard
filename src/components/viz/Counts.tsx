@@ -15,7 +15,7 @@ export const COUNT_METRICS: MetricId[] = ["swing", "zone_swing", "heart_swing", 
 /** 4 × 3 grid: balls across, strikes down. */
 export function CountMatrix({ splits, metric, mode, minN, onPick, active, compact }: { splits: Map<string, Split>; metric: MetricId; mode: CountMode; minN: number; onPick?: (count: string) => void; active?: string | null; compact?: boolean }) {
   return (
-    <div className="grid grid-cols-[auto_repeat(4,minmax(0,1fr))] gap-1.5">
+    <div className="grid grid-cols-[auto_repeat(4,minmax(0,1fr))] gap-1 sm:gap-1.5">
       <span />
       {[0, 1, 2, 3].map((b) => <span key={b} className="text-center text-[13px] text-ink-2">{b} ball{b === 1 ? "" : "s"}</span>)}
       {[0, 1, 2].map((s) => (
@@ -29,11 +29,11 @@ export function CountMatrix({ splits, metric, mode, minN, onPick, active, compac
             const Tag = onPick ? "button" : "div";
             return (
               <Tag key={c} type={onPick ? "button" : undefined} onClick={onPick ? () => onPick(c) : undefined} title={`${c}: ${METRICS[metric].name} ${fmtMetric(v)}${t.value !== null ? ` · teammates ${fmtMetric(t)}` : ""}${low ? ` · under ${minN} chances` : ""}`}
-                className={cn("flex min-w-0 flex-col items-stretch rounded-md border p-2 text-left", compact ? "min-h-[74px]" : "min-h-[104px]", active === c ? "border-ink" : "border-line", onPick && "hover:border-ink-2", low && "border-dashed")}
+                className={cn("flex min-w-0 flex-col items-stretch rounded-md border p-1.5 text-left sm:p-2", compact ? "min-h-[74px]" : "min-h-[104px]", active === c ? "border-ink" : "border-line", onPick && "hover:border-ink-2", low && "border-dashed")}
                 style={{ background: v.value === null ? "transparent" : low ? "var(--surface-2)" : mode === "diff" ? diffFill(metric, d) : rampFill(METRICS[metric].format === "mph" ? (v.value - 70) / 30 : v.value * 0.9) }}>
-                <span className="num text-[13px] font-medium text-ink-2">{c}</span>
-                <span className={cn("num mt-auto truncate font-semibold leading-tight", compact ? "text-lg" : "text-2xl", low && "text-ink-2")}>{mode === "diff" ? (d === null ? "—" : fmtDiff(metric, d).replace(" pp", "").replace(" mph", "")) : fmtValue(metric, v.value, 0).replace(" mph", "")}</span>
-                <span className="num truncate text-[12px] text-ink-2">{v.value === null ? "no chances" : METRICS[metric].kind === "mean" ? `n ${v.den}` : fmtSample(v)}{!compact && t.value !== null ? <span className="hidden xl:inline"> · tm {fmtValue(metric, t.value, 0).replace(" mph", "")}</span> : null}</span>
+                <span className="num text-[13px] font-medium">{c}</span>
+                <span className={cn("num mt-auto truncate font-semibold leading-tight", compact ? "text-base sm:text-lg" : "text-base sm:text-2xl", low && "text-ink-2")}>{mode === "diff" ? (d === null ? "—" : fmtDiff(metric, d).replace(" pp", "").replace(" mph", "")) : fmtValue(metric, v.value, 0).replace(" mph", "")}</span>
+                <span className={cn("num truncate text-[11px] sm:text-[12px]", low && "text-ink-2")}>{v.value === null ? "no chances" : METRICS[metric].kind === "mean" ? `n ${v.den}` : fmtSample(v)}{!compact && t.value !== null ? <span className="hidden xl:inline"> · tm {fmtValue(metric, t.value, 0).replace(" mph", "")}</span> : null}</span>
               </Tag>
             );
           })}
@@ -43,14 +43,14 @@ export function CountMatrix({ splits, metric, mode, minN, onPick, active, compac
   );
 }
 function Row3({ label, children }: { label: string; children: React.ReactNode }) {
-  return <><span className="flex w-14 items-center text-[13px] text-ink-2">{label}</span>{children}</>;
+  return <><span className="flex w-11 items-center sm:w-14 text-[13px] text-ink-2">{label}</span>{children}</>;
 }
 
 /** Family mix per count: pitches received there, or the pitch that came next. */
 export function CountMix({ rows, minN, onPick }: { rows: { count: string; family: string; n: number }[]; minN: number; onPick?: (c: string) => void }) {
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-[auto_repeat(4,minmax(0,1fr))] gap-1.5">
+      <div className="grid grid-cols-[auto_repeat(4,minmax(0,1fr))] gap-1 sm:gap-1.5">
         <span />{[0, 1, 2, 3].map((b) => <span key={b} className="text-center text-[13px] text-ink-2">{b} ball{b === 1 ? "" : "s"}</span>)}
         {[0, 1, 2].map((s) => <Row3 key={s} label={`${s} strike${s === 1 ? "" : "s"}`}>{[0, 1, 2, 3].map((b) => {
           const c = `${b}-${s}`;

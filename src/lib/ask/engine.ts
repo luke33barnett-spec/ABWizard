@@ -126,7 +126,15 @@ const mLabel = (id: MetricId) => (["avg", "obp", "slg", "ops", "iso"].includes(i
 const beats = (id: MetricId, d: number) => (d === 0 ? "the same as" : d > 0 ? "higher than" : "lower than");
 const absDiff = (id: MetricId, d: number) => fmtDiff(id, Math.abs(d)).replace("+", "").replace(" pp", " points");
 
+/** Drops follow-ups the question already contains. */
+const fresh = (q: AskQuery, s: string) => !(q.filter.twoStrikes && /^Only with two strikes/.test(s)) && !(q.filter.pitcherHand && /lefties/.test(s));
+
 export async function answerQuestion(raw: AskQuery, ctx: AskContext): Promise<Answer> {
+  const a = await compute(raw, ctx);
+  a.suggestions = a.suggestions.filter((s) => fresh(a.query, s));
+  return a;
+}
+async function compute(raw: AskQuery, ctx: AskContext): Promise<Answer> {
   const q = validateQuery(raw);
   const calculations: Calculation[] = [];
   const sql = async (title: string, text: string, params: (string | number)[]) => {
@@ -347,7 +355,7 @@ GROUP BY 1`;
       const extreme = q.sort === "ascending" ? "lowest" : "highest";
       const nm = name(String(first.r.batter_name));
       const tied = ok.filter((x) => x.v.value === first.v.value).length;
-      answer.headline = tied > 1 ? `${tied} hitters share the ${extreme} ${mLabel(m)}${where}: ${fmtValue(m, first.v.value)}.` : pick(seed, [`${nm} has the ${extreme} ${mLabel(m)}${where}: ${fmtMetric(first.v)}.`, `${nm} leads with the ${extreme} ${mLabel(m)}${where}, ${fmtMetric(first.v)}.`]);
+      answer.headline = tied > 1 ? `${tied} hitters share the ${extreme} ${mLabel(m)}${where}: ${fmtValue(m, first.v.value)}.` : pick(seed, [`${nm} has the ${extreme} ${mLabel(m)}${where}: ${fmtMetric(first.v)}.`, `The ${extreme} ${mLabel(m)}${where} belongs to ${nm}: ${fmtMetric(first.v)}.`]);
       if (top[1]) answer.sentences.push(`Next: ${top.slice(1, 4).map((x) => `${name(String(x.r.batter_name))} ${fmtMetric(x.v)}`).join(", ")}.`);
       const team = readMetric(sumRows(rows, q.metrics), m);
       if (METRICS[m].kind !== "count") answer.sentences.push(`${ctx.teamLabel} combined: ${fmtMetric(team)}.`);
@@ -377,6 +385,7 @@ FROM enriched_pitches WHERE ${whereBound(f, b)} AND ${by.sql} IS NOT NULL GROUP 
       if (q.sort && read.length) {
         const s = [...read].sort((a, b2) => (q.sort === "ascending" ? 1 : -1) * (a.v.value! - b2.v.value!));
         answer.headline = `${poss(subject)} ${q.sort === "ascending" ? "lowest" : "highest"} ${mLabel(m)}${where} by ${by.word}: ${splitValueLabel(q.splitBy!, s[0].key)}, ${fmtMetric(s[0].v)}.`;
+        if (q.sort !== "ascending" && s[0].v.value === 0) answer.headline = `${poss(subject)} ${mLabel(m)}${where} is zero on every ${by.word} with at least ${minOpp} ${METRICS[m].unit}.`;
         if (s[1]) answer.sentences.push(`Next: ${s.slice(1, 3).map((x) => `${splitValueLabel(q.splitBy!, x.key)} ${fmtMetric(x.v)}`).join(", ")}.`);
         thin(s[0].v, splitValueLabel(q.splitBy!, s[0].key));
       } else answer.headline = `${poss(subject)} ${q.metrics.length === 1 ? mLabel(m) : "numbers"}${where}, by ${by.word}.`;
@@ -388,7 +397,7 @@ FROM enriched_pitches WHERE ${whereBound(f, b)} AND ${by.sql} IS NOT NULL GROUP 
         columns: [{ key: "split", label: by.label }, ...q.metrics.map((x) => ({ key: x, label: METRICS[x].abbr, metric: x }))],
         rows: sorted.map((x) => ({ key: x.key, label: splitValueLabel(q.splitBy!, x.key), muted: x.v.den < minOpp, cells: Object.fromEntries(q.metrics.map((id) => [id, readMetric(x.r, id)])), drill: `${drill(f, m)} AND CAST(${by.sql} AS VARCHAR) = '${x.key.replace(/'/g, "''")}'` })),
       };
-      if (METRICS[m].kind !== "count") answer.chart = q.splitBy === "location" ? { type: "zone", where: drill(f, m) } : { type: "bars", metric: m, items: sorted.filter((x) => x.v.value !== null).map((x) => ({ label: splitValueLabel(q.splitBy!, x.key), value: x.v })), reference: refOf("All", total) };
+      if (METRICS[m].kind !== "count") answer.chart = q.splitBy === "location" ? { type: "zone", where: drill(f, m) } : { type: "bars", metric: m, items: sorted.filter((x) => x.v.value !== null && (!q.sort || x.v.den >= minOpp)).map((x) => ({ label: splitValueLabel(q.splitBy!, x.key), value: x.v })), reference: refOf("All", total) };
       answer.match = { where: drill(f, m), label: METRICS[m].unit, unit: "pitch" };
       answer.suggestions = ["Only with two strikes", "Only against lefties", q.splitBy === "count" ? "By pitch type" : "By count"];
       return answer;

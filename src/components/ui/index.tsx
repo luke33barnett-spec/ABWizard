@@ -93,7 +93,7 @@ export function Check({ checked, onChange, children }: { checked: boolean; onCha
   );
 }
 
-const TONE = { neutral: "border-line-strong text-ink-2", good: "border-good/50 text-good", bad: "border-bad/50 text-bad", warn: "border-warn/50 text-warn", accent: "border-accent/50 text-accent" };
+const TONE = { neutral: "border-line-strong text-ink-2", good: "border-good/50 text-good", bad: "border-bad/50 text-bad", warn: "border-warn/50 text-warn", accent: "border-accent/50 text-accent", solid: "border-transparent bg-surface-3 font-medium text-ink" };
 export function Tag({ tone = "neutral", children, title }: { tone?: keyof typeof TONE; children: ReactNode; title?: string }) {
   return <span title={title} className={cn("inline-flex items-center gap-1 whitespace-nowrap rounded border px-1.5 text-[13px] leading-[22px]", TONE[tone])}>{children}</span>;
 }

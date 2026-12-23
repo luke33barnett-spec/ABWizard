@@ -34,6 +34,8 @@ export function changes(s: Sides, metrics: readonly MetricId[] = TREND_METRICS):
     return { metric: m, a, b, diff: a.value === null || b.value === null ? null : b.value - a.value, interval, clear: Boolean(interval && (interval.lo > 0 || interval.hi < 0)), enough: enough(a) && enough(b) };
   });
 }
+const lower = (s: string) => (/^(Previous|Last|First|Second|Before|On)/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
+
 /** Plain description of what moved. Observations only: no cause, no forecast. */
 export function describeChanges(cs: Change[], s: Sides): string[] {
   const moved = cs.filter((c) => c.enough && c.clear).sort((x, y) => Math.abs(y.diff!) - Math.abs(x.diff!)).slice(0, 4);
@@ -42,5 +44,5 @@ export function describeChanges(cs: Change[], s: Sides): string[] {
     return `${METRICS[c.metric].name} ${c.diff! > 0 ? "rose" : "fell"} from ${fmtMetric(c.a)} to ${fmtMetric(c.b)} (${fmtDiff(c.metric, c.diff)})${e ? `, ${e > 0 ? "better" : "worse"} for the hitter` : ""}.`;
   });
   if (out.length) return out;
-  return [cs.some((c) => c.enough) ? `No rate moved by more than chance could explain between ${s.aLabel.toLowerCase()} and ${s.bLabel.toLowerCase()}.` : "Too few chances in one of the periods to describe a change."];
+  return [cs.some((c) => c.enough) ? `No rate moved by more than chance could explain between ${lower(s.aLabel)} and ${lower(s.bLabel)}.` : "Too few chances in one of the periods to describe a change."];
 }

@@ -4,18 +4,20 @@ import Link from "next/link";
 import { useState } from "react";
 import { Bars, LineChart } from "@/components/viz/Charts";
 import { PitchLegend, POINT_COLS, StrikeZonePlot, type PitchPoint } from "@/components/viz/StrikeZone";
+import { useData } from "@/components/providers/DataProvider";
 import { useInspector } from "@/components/providers/InspectorProvider";
 import { Button, Skeleton, Tag } from "@/components/ui";
 import { Val } from "@/components/ui/metric";
 import { useQuery } from "@/hooks/useQuery";
 import type { Answer, AnswerChart, Cell } from "@/lib/ask/engine";
-import { hitterHref } from "@/lib/baseball";
+import { displayName, hitterHref } from "@/lib/baseball";
 import { METRICS, type MetricValue } from "@/lib/stats/registry";
 
 const isVal = (c: Cell): c is MetricValue => typeof c === "object" && c !== null && "den" in c;
 
 export function AnswerView({ a, onAsk }: { a: Answer; onAsk?: (q: string) => void }) {
   const { openSet } = useInspector();
+  const { teamLabel, periodText } = useData();
   const [calc, setCalc] = useState(false);
   const m = a.metrics[0] ? METRICS[a.metrics[0]] : null;
   const see = (where: string, title: string) => openSet({ title, sub: "Pitches behind this answer", where, metric: m && m.kind !== "composite" ? a.metrics[0] : undefined, highlight: m?.kind === "rate" ? m.num : undefined });
@@ -26,7 +28,7 @@ export function AnswerView({ a, onAsk }: { a: Answer; onAsk?: (q: string) => voi
         {a.sentences.map((s) => <p key={s} className="num max-w-[80ch] text-base text-ink-2">{s}</p>)}
         {a.warnings.map((w) => <p key={w} className="text-sm text-warn">{w}</p>)}
       </div>
-      <div className="flex flex-wrap items-center gap-1.5 text-sm"><span className="text-ink-3">Based on</span>{a.filters.map((f) => <Tag key={f.source + f.key} tone={f.source === "question" ? "accent" : "neutral"} title={f.source === "question" ? "From your question" : "From the filter bar"}>{f.label}</Tag>)}</div>
+      <div className="flex flex-wrap items-center gap-1.5 text-sm"><span className="text-ink-3">Based on</span><Tag title="From the filter bar">{a.query.players.length ? a.query.players.map(displayName).join(" and ") : teamLabel}</Tag>{a.filters.some((f) => /date|last/i.test(f.key)) ? null : <Tag title="From the filter bar">{periodText}</Tag>}{a.filters.map((f) => <Tag key={f.source + f.key} tone={f.source === "question" ? "accent" : "neutral"} title={f.source === "question" ? "From your question" : "From the filter bar"}>{f.label}</Tag>)}</div>
       {a.chart ? <Chart c={a.chart} title={a.headline} /> : null}
       {a.table && a.table.rows.length ? (
         <div className="max-h-[520px] overflow-auto border-y border-line"><table className="tbl pin"><thead><tr>{a.table.columns.map((c) => <th key={c.key} scope="col" title={c.metric ? METRICS[c.metric].name : undefined}>{c.label}</th>)}</tr></thead>
