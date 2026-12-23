@@ -1,386 +1,242 @@
 /**
- * Single source of truth for every SQL definition in ABWizard:
- *   pitches_raw  → loaded straight from the schema mapper (one row per pitch per file)
- *   pitches      → deduped by pitch_uid + derived flags (swing/take/zone/count buckets)
- *   enriched_pitches_view → windowed sequencing columns per plate appearance
- *   enriched_pitches      → materialized snapshot of the view (query this one)
+ * Every derived column in ABWizard is defined here, once:
  *
- * The metric vocabulary is documented in CLAUDE.md §A.3 and in ENRICHED_COLUMNS
- * below (which is also what the LLM sees).
+ *   pitches_raw       one row per imported pitch per file (what is persisted)
+ *   player_map        (source name, team) → canonical player, from src/lib/identity.ts
+ *   enriched_pitches  deduped, identity-resolved, flagged, sequenced. Query this one.
+ *
+ * Metric numerators/denominators are NOT here; they live in
+ * src/lib/stats/registry.ts and are written in terms of these columns.
+ * docs/METHODOLOGY.md explains the choices in plain English.
  */
 import { RAW_COLUMNS } from "@/lib/schema-mapper";
 
+/** Rulebook width (17 in plate + one ball radius each side) and a fixed 1.5–3.5 ft height, in feet. */
 export const ZONE = { halfWidth: 0.83, bottom: 1.5, top: 3.5 } as const;
+const ZMID = (ZONE.top + ZONE.bottom) / 2;
+const ZHALF = (ZONE.top - ZONE.bottom) / 2;
+const THIRD_X = ZONE.halfWidth / 3;
+const THIRD_LO = ZONE.bottom + (ZONE.top - ZONE.bottom) / 3;
+const THIRD_HI = ZONE.top - (ZONE.top - ZONE.bottom) / 3;
 
-const SWING_CALLS = "('StrikeSwinging','FoulBall','InPlay')";
+const RAW_NAMES = RAW_COLUMNS.map(([n]) => n as string);
+const RAW_TYPE = new Map<string, string>([...RAW_COLUMNS.map(([n, t]) => [n as string, t] as [string, string]), ["ingest_seq", "INTEGER"]]);
 
 export function createRawTableSql(): string {
   const cols = RAW_COLUMNS.map(([name, type]) => `  ${name} ${type}`).join(",\n");
   return `CREATE TABLE IF NOT EXISTS pitches_raw (\n${cols},\n  ingest_seq INTEGER\n);`;
 }
 
-/** Column spec for read_csv(..., columns = {...}) matching RAW_COLUMNS. */
-export function rawColumnsSpec(extra: [string, string][] = []): string {
-  return `{${[...RAW_COLUMNS, ...extra].map(([name, type]) => `'${name}': '${type}'`).join(", ")}}`;
+const CSV_OPTS = `header = true, auto_detect = false, delim = ',', quote = '"', escape = '"', nullstr = '\\N'`;
+
+/** read_csv() over a staging CSV written by toStagingCsv(). Core DuckDB only, no extension downloads. */
+export function readRawCsvSql(path: string, columns: string[] = RAW_NAMES): string {
+  // Columns this version does not know (a snapshot from a newer app) are read as text and ignored by name.
+  const spec = columns.map((n) => `'${n.replace(/'/g, "''")}': '${RAW_TYPE.get(n) ?? "VARCHAR"}'`).join(", ");
+  return `read_csv('${path}', ${CSV_OPTS}, columns = {${spec}})`;
 }
 
 /**
- * read_csv() over a staging/snapshot CSV written by toStagingCsv() or COPY TO.
- * Core DuckDB only — no extension downloads. `\\N` marks NULL.
+ * Loads a snapshot by COLUMN NAME so a file saved by any earlier version (fewer
+ * columns) or later version (more columns) restores without loss or failure.
  */
-export function readRawCsvSql(path: string, withSeq = false): string {
-  return `read_csv('${path}', header = true, auto_detect = false, delim = ',', quote = '"', escape = '"', nullstr = '\\N',
-    columns = ${rawColumnsSpec(withSeq ? [["ingest_seq", "INTEGER"]] : [])})`;
+export function restoreRawSql(path: string, headerLine: string): string {
+  const cols = headerLine.replace(/^\uFEFF/, "").trim().split(",").map((c) => c.replace(/^"|"$/g, ""));
+  const known = cols.filter((c) => RAW_TYPE.has(c));
+  if (!known.includes("pitch_uid") || !known.includes("batter_name")) throw new Error("This file is not an ABWizard dataset snapshot.");
+  return `INSERT INTO pitches_raw (${known.join(", ")}) SELECT ${known.join(", ")} FROM ${readRawCsvSql(path, cols)}`;
 }
 
-export const BUILD_PITCHES_SQL = `
-CREATE OR REPLACE TABLE pitches AS
+export const COPY_RAW_OPTS = `(FORMAT CSV, HEADER true, NULLSTR '\\N', QUOTE '"', ESCAPE '"')`;
+
+export const CREATE_PLAYER_MAP_SQL = `CREATE TABLE IF NOT EXISTS player_map (
+  source_name VARCHAR, source_team VARCHAR, player_id VARCHAR, canonical_name VARCHAR)`;
+
+const SWINGS = "('StrikeSwinging','FoulBall','InPlay')";
+const CALL_KEY = "regexp_replace(lower(coalesce(pitch_call_raw, '')), '[^a-z]', '', 'g')";
+
+/** Order of pitches inside a plate appearance. */
+const PA_ORDER = "pitch_of_pa NULLS LAST, pitch_no NULLS LAST, row_idx, pitch_uid";
+
+/**
+ * One statement, staged CTEs:
+ *  dedup   newest import wins per pitch_uid
+ *  named   canonical identity + PA key (computed AFTER identity, so a name typo mid-PA cannot split it)
+ *  ord     pitch order and "breaks": a missing pitch number or a new pitcher starts a new segment
+ *  cnt     count reconstruction from the calls, used only where the export has no valid count
+ *  flag    location bands and per-pitch flags
+ *  pa      one row per PA: result, at-bat eligibility
+ *  final   lag/lead columns, computed inside a segment only (never across PAs, pitchers or gaps)
+ */
+export const BUILD_ENRICHED_SQL = `
+CREATE OR REPLACE TABLE enriched_pitches AS
 WITH dedup AS (
   SELECT * FROM pitches_raw
   QUALIFY ROW_NUMBER() OVER (PARTITION BY pitch_uid ORDER BY ingest_seq DESC, row_idx) = 1
 ),
-base AS (
-  SELECT
-    d.*,
-    CASE WHEN plate_loc_side IS NULL OR plate_loc_height IS NULL THEN NULL
-         ELSE abs(plate_loc_side) <= ${ZONE.halfWidth} AND plate_loc_height BETWEEN ${ZONE.bottom} AND ${ZONE.top} END AS in_zone_,
-    greatest(abs(plate_loc_side) / ${ZONE.halfWidth}, abs(plate_loc_height - ${(ZONE.top + ZONE.bottom) / 2}) / ${(ZONE.top - ZONE.bottom) / 2}) AS zone_dist_,
-    plate_loc_side * CASE batter_side WHEN 'R' THEN -1 WHEN 'L' THEN 1 END AS inside_offset_
-  FROM dedup d
+named AS (
+  SELECT d.* EXCLUDE (batter_name, pitch_call, hit_type, event_result, exit_speed),
+    coalesce(m.canonical_name, d.batter_name) AS batter_name,
+    coalesce(m.player_id, d.batter_name) AS player_id,
+    d.batter_name AS batter_source_name,
+    CASE WHEN ${CALL_KEY} LIKE 'foultip%' THEN 'StrikeSwinging' ELSE d.pitch_call END AS pitch_call,
+    nullif(d.hit_type, '') AS hit_type,
+    coalesce(d.hit_type, '') ILIKE '%bunt%' OR coalesce(d.pitch_call_raw, '') ILIKE '%bunt%' OR coalesce(d.event_result, '') = 'SacBunt' AS is_bunt,
+    ${CALL_KEY} IN ('ballintentional','intentionalball') AS is_intentional_ball,
+    -- Not a pitch the hitter could offer at (intentional balls, clock violations, pitchouts) or an unknown call.
+    ${CALL_KEY} IN ('ballintentional','intentionalball','automaticball','ballautomatic','automaticstrike','strikeautomatic','pitchout')
+      OR d.pitch_call = 'Unknown' AS no_decision_,
+    CASE WHEN d.event_result = 'Sacrifice' THEN
+           CASE WHEN coalesce(d.hit_type, '') ILIKE '%bunt%' THEN 'SacBunt'
+                WHEN regexp_matches(lower(coalesce(d.hit_type, '')), 'fly|popup|line') THEN 'SacFly' ELSE 'Sacrifice' END
+         WHEN d.event_result = 'Other' THEN 'CatchersInterference'
+         ELSE d.event_result END AS event_result,
+    CASE WHEN d.exit_speed > 0 THEN d.exit_speed END AS exit_speed
+  FROM dedup d LEFT JOIN player_map m ON m.source_name = d.batter_name AND m.source_team = coalesce(d.batter_team, '')
+),
+keyed AS (
+  SELECT *,
+    concat_ws('_', coalesce(CAST(game_date AS VARCHAR), 'nodate'), game_id, coalesce(CAST(inning AS VARCHAR), '?'),
+              coalesce(top_bottom, '?'), coalesce(CAST(pa_of_inning AS VARCHAR), '?'), batter_name) AS pa_uid
+  FROM named
+),
+ord AS (
+  SELECT *,
+    ROW_NUMBER() OVER w AS pa_pitch_seq,
+    CASE WHEN LAG(pitch_uid) OVER w IS NULL THEN 0
+         WHEN LAG(pitcher_name) OVER w IS DISTINCT FROM pitcher_name THEN 1
+         WHEN pitch_of_pa IS NOT NULL AND LAG(pitch_of_pa) OVER w IS NOT NULL AND pitch_of_pa <> LAG(pitch_of_pa) OVER w + 1 THEN 1
+         ELSE 0 END AS brk_,
+    FIRST_VALUE(pitch_of_pa) OVER w AS first_no_
+  FROM keyed WINDOW w AS (PARTITION BY pa_uid ORDER BY ${PA_ORDER})
+),
+cnt AS (
+  SELECT *,
+    CAST(SUM(brk_) OVER w AS INTEGER) AS seg_,
+    CAST(coalesce(SUM(CASE WHEN pitch_call = 'BallCalled' THEN 1 ELSE 0 END) OVER wp, 0) AS INTEGER) AS rb_,
+    CAST(least(2, coalesce(SUM(CASE WHEN pitch_call IN ('StrikeCalled','StrikeSwinging','FoulBall') THEN 1 ELSE 0 END) OVER wp, 0)) AS INTEGER) AS rs_
+  FROM ord WINDOW w AS (PARTITION BY pa_uid ORDER BY pa_pitch_seq), wp AS (PARTITION BY pa_uid ORDER BY pa_pitch_seq ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
+),
+-- The replayed count is trustworthy only when the PA starts at pitch 1 and nothing is missing before this pitch.
+cnt2 AS (
+  SELECT * EXCLUDE (balls, strikes, brk_, first_no_),
+    coalesce(balls, CASE WHEN seg_ = 0 AND coalesce(first_no_, 1) = 1 AND rb_ <= 3 THEN rb_ END) AS balls,
+    coalesce(strikes, CASE WHEN seg_ = 0 AND coalesce(first_no_, 1) = 1 AND rb_ <= 3 THEN rs_ END) AS strikes,
+    (balls IS NULL OR strikes IS NULL) AND seg_ = 0 AND coalesce(first_no_, 1) = 1 AND rb_ <= 3 AS count_reconstructed,
+    seg_ = 0 AND coalesce(first_no_, 1) = 1 AND balls IS NOT NULL AND strikes IS NOT NULL AND (balls <> rb_ OR strikes <> rs_) AS count_conflict,
+    greatest(abs(plate_loc_side) / ${ZONE.halfWidth}, abs(plate_loc_height - ${ZMID}) / ${ZHALF}) AS zd_,
+    plate_loc_side * CASE batter_side WHEN 'R' THEN -1 WHEN 'L' THEN 1 END AS inside_offset
+  FROM cnt
+),
+flag AS (
+  SELECT * EXCLUDE (rb_, rs_, no_decision_, zd_),
+    CASE WHEN balls IS NOT NULL AND strikes IS NOT NULL THEN CAST(balls AS VARCHAR) || '-' || CAST(strikes AS VARCHAR) END AS count_str,
+    CASE WHEN balls IS NULL OR strikes IS NULL THEN NULL
+         WHEN balls = 0 AND strikes = 0 THEN 'First Pitch'
+         WHEN balls = 3 AND strikes = 2 THEN 'Full'
+         WHEN balls > strikes THEN 'Hitter Ahead'
+         WHEN strikes > balls THEN 'Pitcher Ahead'
+         ELSE 'Even' END AS count_bucket,
+    coalesce(strikes = 2, FALSE) AS two_strikes,
+    CASE WHEN on_1b IS NULL THEN NULL
+         ELSE (CASE WHEN on_1b THEN '1' ELSE '-' END) || (CASE WHEN on_2b THEN '2' ELSE '-' END) || (CASE WHEN on_3b THEN '3' ELSE '-' END) END AS base_state,
+    CASE WHEN on_1b IS NULL THEN NULL ELSE on_2b OR on_3b END AS risp,
+    CASE WHEN pitch_type IN ('FF','SI','FC') THEN 'Fastball'
+         WHEN pitch_type IN ('SL','ST','CU') THEN 'Breaking'
+         WHEN pitch_type IN ('CH','FS','KN') THEN 'Offspeed'
+         WHEN pitch_type IS NULL THEN NULL ELSE 'Other' END AS pitch_group,
+    CASE WHEN pitch_type IN ('FF','SI','FC') THEN 'H' WHEN pitch_type IN ('SL','ST','CU','CH','FS','KN') THEN 'S' END AS hard_soft,
+    NOT no_decision_ AS is_decision,
+    pitch_call IN ${SWINGS} AS is_swing,
+    NOT no_decision_ AND pitch_call NOT IN ${SWINGS} AS is_take,
+    pitch_call = 'StrikeSwinging' AS is_whiff,
+    pitch_call IN ('FoulBall','InPlay') AS is_contact,
+    pitch_call = 'FoulBall' AS is_foul,
+    pitch_call = 'InPlay' AS is_in_play,
+    pitch_call = 'StrikeCalled' AS is_called_strike,
+    pitch_call = 'BallCalled' AS is_ball,
+    -- Batted-ball quality: tracked exit velocity on a non-bunt ball in play.
+    pitch_call = 'InPlay' AND exit_speed IS NOT NULL AND NOT is_bunt AS has_ev,
+    zd_ IS NOT NULL AS has_loc,
+    CASE WHEN zd_ IS NULL THEN NULL ELSE zd_ <= 1 END AS in_zone,
+    CASE WHEN zd_ IS NULL THEN NULL WHEN zd_ <= 0.67 THEN 'Heart' WHEN zd_ <= 1.33 THEN 'Shadow' WHEN zd_ <= 2.0 THEN 'Chase' ELSE 'Waste' END AS attack_zone,
+    CASE WHEN zd_ IS NULL THEN NULL
+         WHEN zd_ <= 1 THEN (CASE WHEN plate_loc_height > ${THIRD_HI.toFixed(4)} THEN 0 WHEN plate_loc_height < ${THIRD_LO.toFixed(4)} THEN 2 ELSE 1 END) * 3
+           + (CASE WHEN plate_loc_side < -${THIRD_X.toFixed(4)} THEN 0 WHEN plate_loc_side > ${THIRD_X.toFixed(4)} THEN 2 ELSE 1 END) + 1
+         WHEN plate_loc_height >= ${ZMID} AND plate_loc_side < 0 THEN 11
+         WHEN plate_loc_height >= ${ZMID} THEN 12
+         WHEN plate_loc_side < 0 THEN 13 ELSE 14 END AS zone_cell,
+    CASE WHEN plate_loc_height IS NULL THEN NULL WHEN plate_loc_height >= ${THIRD_HI.toFixed(4)} THEN 'Up' WHEN plate_loc_height <= ${THIRD_LO.toFixed(4)} THEN 'Down' ELSE 'Middle' END AS loc_vertical,
+    CASE WHEN inside_offset IS NULL THEN NULL WHEN inside_offset >= ${THIRD_X.toFixed(4)} THEN 'In' WHEN inside_offset <= -${THIRD_X.toFixed(4)} THEN 'Away' ELSE 'Middle' END AS loc_horizontal_rel
+  FROM cnt2
+),
+term AS (
+  SELECT pa_uid,
+    max(pa_pitch_seq) AS n_,
+    arg_max(event_result, pa_pitch_seq) FILTER (WHERE event_result IS NOT NULL) AS ev_,
+    arg_max(pa_result_hint, pa_pitch_seq) FILTER (WHERE pa_result_hint IS NOT NULL) AS hint_,
+    arg_max(pitch_call, pa_pitch_seq) AS call_, arg_max(balls, pa_pitch_seq) AS b_, arg_max(strikes, pa_pitch_seq) AS s_,
+    arg_min(pitch_call, pa_pitch_seq) AS first_call_,
+    any_value(batter_name) AS bn_, any_value(game_date) AS gd_, any_value(game_id) AS gid_, any_value(inning) AS inn_, any_value(pa_of_inning) AS pin_,
+    bool_or(is_intentional_ball) AS ib_,
+    coalesce(max(seg_), 0) > 0 AS gap_,
+    string_agg(coalesce(hard_soft, '?'), '' ORDER BY pa_pitch_seq) FILTER (WHERE pa_pitch_seq <= 3) AS hs3_
+  FROM flag GROUP BY pa_uid
+),
+res AS (
+  SELECT *, coalesce(ev_,
+      CASE WHEN call_ IN ('StrikeCalled','StrikeSwinging') AND s_ = 2 THEN 'Strikeout'
+           WHEN call_ = 'BallCalled' AND b_ = 3 THEN 'Walk'
+           WHEN call_ = 'HitByPitch' THEN 'HitByPitch' END,
+      CASE hint_ WHEN 'Other' THEN 'CatchersInterference' ELSE hint_ END, 'Incomplete') AS r_
+  FROM term
+),
+pa AS (
+  SELECT *,
+    -- 1 = the hitter's most recent completed PA / game in the imported data.
+    CAST(SUM(CASE WHEN r_ = 'Incomplete' THEN 0 ELSE 1 END) OVER (PARTITION BY bn_ ORDER BY gd_ DESC NULLS LAST, gid_ DESC, inn_ DESC, pin_ DESC, pa_uid ROWS UNBOUNDED PRECEDING) AS INTEGER) AS pa_recency,
+    CAST(DENSE_RANK() OVER (PARTITION BY bn_ ORDER BY gd_ DESC NULLS LAST, gid_ DESC) AS INTEGER) AS game_recency
+  FROM res
 )
-SELECT
-  pitch_uid, source_file, source_format, game_id, game_date, pitch_no,
-  pitcher_name, pitcher_id, pitcher_throws, pitcher_team,
-  batter_name, batter_id, batter_side, batter_team,
-  inning, top_bottom, pa_of_inning, pitch_of_pa,
-  concat_ws('_', coalesce(CAST(game_date AS VARCHAR), 'nodate'), game_id, coalesce(CAST(inning AS VARCHAR), '?'),
-            coalesce(top_bottom, '?'), coalesce(CAST(pa_of_inning AS VARCHAR), '?'), batter_name) AS pa_uid,
-  balls, strikes,
-  CASE WHEN balls IS NOT NULL AND strikes IS NOT NULL THEN CAST(balls AS VARCHAR) || '-' || CAST(strikes AS VARCHAR) END AS count_str,
-  CASE
-    WHEN balls IS NULL OR strikes IS NULL THEN NULL
-    WHEN balls = 0 AND strikes = 0 THEN 'First Pitch'
-    WHEN balls = 3 AND strikes = 2 THEN 'Full'
-    WHEN balls > strikes THEN 'Hitter Ahead'
-    WHEN strikes > balls THEN 'Pitcher Ahead'
-    ELSE 'Even'
-  END AS count_bucket,
-  strikes = 2 AS two_strikes,
-  outs,
-  on_1b, on_2b, on_3b,
-  CASE WHEN on_1b IS NULL THEN NULL
-       ELSE (CASE WHEN on_1b THEN '1' ELSE '-' END) || (CASE WHEN on_2b THEN '2' ELSE '-' END) || (CASE WHEN on_3b THEN '3' ELSE '-' END) END AS base_state,
-  CASE WHEN on_1b IS NULL THEN NULL ELSE CAST(on_1b AS INTEGER) + CAST(on_2b AS INTEGER) + CAST(on_3b AS INTEGER) END AS runners_on,
-  CASE WHEN on_1b IS NULL THEN NULL ELSE on_2b OR on_3b END AS risp,
-  pitch_type, pitch_type_raw,
-  CASE WHEN pitch_type IN ('FF','SI','FC') THEN 'Fastball'
-       WHEN pitch_type IN ('SL','ST','CU') THEN 'Breaking'
-       WHEN pitch_type IN ('CH','FS','KN') THEN 'Offspeed'
-       WHEN pitch_type IS NULL THEN NULL ELSE 'Other' END AS pitch_group,
-  CASE WHEN pitch_type IN ('FF','SI','FC') THEN 'H' WHEN pitch_type IS NULL THEN NULL ELSE 'S' END AS hard_soft,
-  pitch_call, pitch_call_raw,
-  pitch_call IN ${SWING_CALLS} AS is_swing,
-  pitch_call = 'StrikeSwinging' AS is_whiff,
-  pitch_call NOT IN ${SWING_CALLS} AS is_take,
-  pitch_call IN ('FoulBall','InPlay') AS is_contact,
-  pitch_call = 'FoulBall' AS is_foul,
-  pitch_call = 'InPlay' AS is_in_play,
-  pitch_call = 'StrikeCalled' AS is_called_strike,
-  pitch_call = 'BallCalled' AS is_ball,
-  pitch_call IN ('StrikeCalled','StrikeSwinging','FoulBall','InPlay') AS is_strike,
-  in_zone_ AS in_zone,
-  CASE WHEN in_zone_ IS NULL THEN NULL ELSE pitch_call IN ${SWING_CALLS} AND NOT in_zone_ END AS is_chase,
-  CASE WHEN in_zone_ IS NULL THEN NULL ELSE pitch_call NOT IN ${SWING_CALLS} AND in_zone_ END AS is_freeze,
-  CASE WHEN zone_dist_ IS NULL THEN NULL
-       WHEN zone_dist_ <= 0.67 THEN 'Heart'
-       WHEN zone_dist_ <= 1.33 THEN 'Shadow'
-       WHEN zone_dist_ <= 2.0 THEN 'Chase'
-       ELSE 'Waste' END AS attack_zone,
-  CASE WHEN in_zone_ IS NULL THEN NULL
-       WHEN in_zone_ THEN
-         (CASE WHEN plate_loc_height > 2.8333 THEN 0 WHEN plate_loc_height < 2.1667 THEN 2 ELSE 1 END) * 3
-         + (CASE WHEN plate_loc_side < -0.2767 THEN 0 WHEN plate_loc_side > 0.2767 THEN 2 ELSE 1 END) + 1
-       WHEN plate_loc_height >= 2.5 AND plate_loc_side < 0 THEN 11
-       WHEN plate_loc_height >= 2.5 THEN 12
-       WHEN plate_loc_side < 0 THEN 13
-       ELSE 14 END AS zone_cell,
-  CASE WHEN plate_loc_height IS NULL THEN NULL
-       WHEN plate_loc_height >= 2.8333 THEN 'Up'
-       WHEN plate_loc_height <= 2.1667 THEN 'Down'
-       ELSE 'Middle' END AS loc_vertical,
-  round(inside_offset_, 3) AS inside_offset,
-  CASE WHEN inside_offset_ IS NULL THEN NULL
-       WHEN inside_offset_ >= 0.2767 THEN 'In'
-       WHEN inside_offset_ <= -0.2767 THEN 'Away'
-       ELSE 'Middle' END AS loc_horizontal_rel,
-  rel_speed, spin_rate, induced_vert_break, horz_break, plate_loc_side, plate_loc_height,
-  exit_speed, launch_angle, distance, bearing, hit_type,
-  pitch_call = 'InPlay' AND exit_speed >= 95 AS is_hard_hit,
-  pitch_call = 'InPlay' AND (exit_speed < 80 OR launch_angle > 50) AS is_weak_contact,
-  event_result, pa_result_hint,
-  video_url
-FROM base;
+SELECT f.* EXCLUDE (seg_, on_1b, on_2b, on_3b, batter_name_raw, play_result_raw, kor_bb_raw, pa_result_hint, ingest_seq, row_idx, pitch_type_raw),
+  f.seg_ AS pa_segment,
+  CAST(p.n_ AS INTEGER) AS pa_pitch_count,
+  f.pa_pitch_seq = p.n_ AS is_pa_terminal_pitch,
+  p.r_ AS pa_result,
+  p.r_ <> 'Incomplete' AS pa_is_complete,
+  p.gap_ AS pa_has_gap,
+  p.first_call_ AS pa_first_pitch_call,
+  p.hs3_ AS pa_first3_hs,
+  p.pa_recency, p.game_recency,
+  p.r_ IN ('Single','Double','Triple','HomeRun') AS pa_is_hit,
+  p.r_ = 'Strikeout' AS pa_is_k,
+  p.r_ = 'Strikeout' AND p.call_ = 'StrikeCalled' AS pa_is_k_looking,
+  p.r_ = 'Walk' AS pa_is_bb,
+  p.r_ = 'Walk' AND p.ib_ AS pa_is_ibb,
+  p.r_ = 'HitByPitch' AS pa_is_hbp,
+  -- A bare "Sacrifice" with no batted-ball type is treated as a sacrifice fly (it counts against OBP).
+  p.r_ IN ('SacFly','Sacrifice') AS pa_is_sf,
+  p.r_ IN ('Single','Double','Triple','HomeRun','Out','Error','FieldersChoice','Strikeout') AS pa_is_ab,
+  CASE p.r_ WHEN 'Single' THEN 1 WHEN 'Double' THEN 2 WHEN 'Triple' THEN 3 WHEN 'HomeRun' THEN 4 ELSE 0 END AS pa_total_bases,
+  LAG(f.pitch_type) OVER s AS prev_pitch_type,
+  LAG(f.pitch_group) OVER s AS prev_pitch_group,
+  LAG(f.pitch_call) OVER s AS prev_pitch_call,
+  LAG(f.is_swing) OVER s AS prev_is_swing,
+  LAG(f.in_zone) OVER s AS prev_in_zone,
+  LAG(f.loc_vertical) OVER s AS prev_loc_vertical,
+  LAG(f.loc_horizontal_rel) OVER s AS prev_loc_horizontal_rel,
+  LAG(f.plate_loc_side) OVER s AS prev_plate_loc_side,
+  LAG(f.plate_loc_height) OVER s AS prev_plate_loc_height,
+  f.rel_speed - LAG(f.rel_speed) OVER s AS velo_delta_from_prev,
+  LAG(f.hard_soft, 2) OVER s || LAG(f.hard_soft) OVER s || f.hard_soft AS seq_hs_3,
+  CAST(DENSE_RANK() OVER (PARTITION BY f.game_id, f.batter_name, f.pitcher_name ORDER BY f.inning, f.pa_of_inning) AS INTEGER) AS times_faced,
+  LEAD(f.count_str) OVER s AS next_count_str,
+  LEAD(f.pitch_type) OVER s AS next_pitch_type,
+  LEAD(f.pitch_group) OVER s AS next_pitch_group
+FROM flag f JOIN pa p USING (pa_uid)
+WINDOW s AS (PARTITION BY f.pa_uid, f.seg_ ORDER BY f.pa_pitch_seq)
+ORDER BY batter_name, game_date, pa_uid, f.pa_pitch_seq;
 `;
 
-const SEQ_LABEL = `coalesce(pitch_type, '??') || ' (' || CASE
-    WHEN pitch_call = 'StrikeSwinging' THEN 'Whiff'
-    WHEN pitch_call = 'FoulBall' THEN 'Foul'
-    WHEN pitch_call = 'InPlay' THEN 'InPlay'
-    WHEN pitch_call = 'StrikeCalled' THEN 'Take-K'
-    WHEN pitch_call = 'BallCalled' THEN 'Take-B'
-    WHEN pitch_call = 'HitByPitch' THEN 'HBP'
-    ELSE '?' END || ')'`;
-
-export const BUILD_ENRICHED_VIEW_SQL = `
-CREATE OR REPLACE VIEW enriched_pitches_view AS
-WITH seq AS (
-  SELECT p.*,
-    ROW_NUMBER() OVER (PARTITION BY pa_uid ORDER BY pitch_of_pa NULLS LAST, pitch_no NULLS LAST, pitch_uid) AS pa_pitch_seq,
-    ${SEQ_LABEL} AS pitch_label
-  FROM pitches p
-),
-w1 AS (
-  SELECT s.*,
-    LAG(pitch_type) OVER w AS prev_pitch_type,
-    LAG(pitch_type, 2) OVER w AS prev_2_pitch_type,
-    LAG(pitch_group) OVER w AS prev_pitch_group,
-    LAG(pitch_group, 2) OVER w AS prev_2_pitch_group,
-    LAG(pitch_call) OVER w AS prev_pitch_call,
-    LAG(is_swing) OVER w AS prev_is_swing,
-    LAG(is_take) OVER w AS prev_is_take,
-    LAG(is_whiff) OVER w AS prev_is_whiff,
-    LAG(is_freeze) OVER w AS prev_is_freeze,
-    LAG(in_zone) OVER w AS prev_in_zone,
-    LAG(plate_loc_side) OVER w AS prev_plate_loc_side,
-    LAG(plate_loc_height) OVER w AS prev_plate_loc_height,
-    LAG(rel_speed) OVER w AS prev_rel_speed,
-    LAG(attack_zone) OVER w AS prev_attack_zone,
-    LAG(loc_vertical) OVER w AS prev_loc_vertical,
-    LAG(loc_horizontal_rel) OVER w AS prev_loc_horizontal_rel,
-    LAG(count_str) OVER w AS prev_count_str,
-    LAG(hard_soft) OVER w AS prev_hard_soft,
-    LAG(hard_soft, 2) OVER w AS prev_2_hard_soft,
-    LEAD(pitch_type) OVER w AS next_pitch_type,
-    LEAD(pitch_call) OVER w AS next_pitch_call,
-    LEAD(is_swing) OVER w AS next_is_swing,
-    LEAD(count_str) OVER w AS next_count_str,
-    COUNT(*) OVER (PARTITION BY pa_uid) AS pa_pitch_count,
-    list(pitch_label ORDER BY pa_pitch_seq) OVER (w ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS seq_list_,
-    list(pitch_label ORDER BY pa_pitch_seq) OVER (PARTITION BY pa_uid) AS full_seq_list_,
-    string_agg(coalesce(hard_soft, '?'), '' ORDER BY pa_pitch_seq) OVER (PARTITION BY pa_uid) AS pa_hs_sequence,
-    SUM(CASE WHEN pitch_group = 'Breaking' THEN 0 ELSE 1 END) OVER (w ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS brk_run_id_
-  FROM seq s
-  WINDOW w AS (PARTITION BY pa_uid ORDER BY pa_pitch_seq)
-),
-w2 AS (
-  SELECT w1.*,
-    pa_pitch_seq = 1 AS is_first_pitch_of_pa,
-    pa_pitch_seq = pa_pitch_count AS is_pa_terminal_pitch,
-    CASE WHEN pitch_group = 'Breaking'
-         THEN SUM(CASE WHEN pitch_group = 'Breaking' THEN 1 ELSE 0 END)
-              OVER (PARTITION BY pa_uid, brk_run_id_ ORDER BY pa_pitch_seq ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
-         ELSE 0 END AS consecutive_breaking,
-    CASE WHEN pa_pitch_seq = pa_pitch_count THEN
-      coalesce(event_result,
-        CASE WHEN pitch_call IN ('StrikeCalled','StrikeSwinging') AND strikes = 2 THEN 'Strikeout'
-             WHEN pitch_call = 'BallCalled' AND balls = 3 THEN 'Walk'
-             WHEN pitch_call = 'HitByPitch' THEN 'HitByPitch' END)
-    END AS terminal_result_
-  FROM w1
-),
-w3 AS (
-  SELECT w2.*,
-    coalesce(
-      MAX(terminal_result_) OVER (PARTITION BY pa_uid),
-      MAX(event_result) OVER (PARTITION BY pa_uid),
-      MAX(pa_result_hint) OVER (PARTITION BY pa_uid),
-      'Incomplete') AS pa_result,
-    MAX(consecutive_breaking) OVER (PARTITION BY pa_uid) AS pa_max_breaking_streak,
-    FIRST_VALUE(pitch_type) OVER (PARTITION BY pa_uid ORDER BY pa_pitch_seq) AS pa_first_pitch_type,
-    FIRST_VALUE(pitch_call) OVER (PARTITION BY pa_uid ORDER BY pa_pitch_seq) AS pa_first_pitch_call,
-    FIRST_VALUE(outs) OVER (PARTITION BY pa_uid ORDER BY pa_pitch_seq) AS pa_start_outs,
-    FIRST_VALUE(base_state) OVER (PARTITION BY pa_uid ORDER BY pa_pitch_seq) AS pa_start_base_state,
-    LAST_VALUE(count_str) OVER (PARTITION BY pa_uid ORDER BY pa_pitch_seq ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS pa_final_count,
-    LAST_VALUE(pitch_call) OVER (PARTITION BY pa_uid ORDER BY pa_pitch_seq ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS pa_final_pitch_call,
-    LAST_VALUE(exit_speed) OVER (PARTITION BY pa_uid ORDER BY pa_pitch_seq ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS pa_final_exit_speed,
-    LAST_VALUE(launch_angle) OVER (PARTITION BY pa_uid ORDER BY pa_pitch_seq ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS pa_final_launch_angle
-  FROM w2
-)
-SELECT
-  * EXCLUDE (seq_list_, full_seq_list_, brk_run_id_, terminal_result_, pitch_label),
-  CASE WHEN is_pa_terminal_pitch THEN coalesce(event_result, terminal_result_) ELSE event_result END AS play_result,
-  array_to_string(seq_list_, ' -> ') AS pitch_sequence_str,
-  array_to_string(full_seq_list_, ' -> ') AS pa_sequence_full,
-  CASE WHEN prev_2_hard_soft IS NOT NULL AND prev_hard_soft IS NOT NULL AND hard_soft IS NOT NULL
-       THEN prev_2_hard_soft || prev_hard_soft || hard_soft END AS seq_hs_3,
-  substr(pa_hs_sequence, 1, 3) AS pa_first3_hs,
-  rel_speed - prev_rel_speed AS velo_delta_from_prev,
-  plate_loc_height - prev_plate_loc_height AS vertical_tunnel_delta,
-  plate_loc_side - prev_plate_loc_side AS horizontal_tunnel_delta,
-  CASE WHEN prev_loc_vertical IS NOT NULL AND prev_loc_horizontal_rel IS NOT NULL
-       THEN prev_loc_vertical || '-' || prev_loc_horizontal_rel END AS prev_location_label,
-  CASE WHEN loc_vertical IS NOT NULL AND loc_horizontal_rel IS NOT NULL
-       THEN loc_vertical || '-' || loc_horizontal_rel END AS location_label,
-  pa_result IN ('Single','Double','Triple','HomeRun') AS pa_is_hit,
-  pa_result = 'Strikeout' AS pa_is_k,
-  pa_result = 'Strikeout' AND pa_final_pitch_call = 'StrikeCalled' AS pa_is_k_looking,
-  pa_result = 'Walk' AS pa_is_bb,
-  pa_result IN ('Single','Double','Triple','HomeRun','Out','Error','FieldersChoice','Strikeout') AS pa_is_ab,
-  CASE pa_result WHEN 'Single' THEN 1 WHEN 'Double' THEN 2 WHEN 'Triple' THEN 3 WHEN 'HomeRun' THEN 4 ELSE 0 END AS pa_total_bases,
-  pa_final_pitch_call = 'InPlay' AND (pa_final_exit_speed < 80 OR pa_final_launch_angle > 50) AS pa_is_weak_contact,
-  is_pa_terminal_pitch AND pa_result = 'Strikeout' AND pitch_call = 'StrikeCalled' AS is_called_strike_three,
-  DENSE_RANK() OVER (PARTITION BY game_id, batter_name ORDER BY inning, pa_of_inning) AS pa_num_in_game,
-  DENSE_RANK() OVER (PARTITION BY game_id, batter_name, pitcher_name ORDER BY inning, pa_of_inning) AS times_faced_pitcher
-FROM w3;
-`;
-
-export const MATERIALIZE_ENRICHED_SQL = `
-CREATE OR REPLACE TABLE enriched_pitches AS
-SELECT * FROM enriched_pitches_view
-ORDER BY batter_name, game_date, pa_uid, pa_pitch_seq;
-`;
-
-/** Rebuilds pitches → enriched view → materialized table, in order. */
-export const REBUILD_SQL = [BUILD_PITCHES_SQL, BUILD_ENRICHED_VIEW_SQL, MATERIALIZE_ENRICHED_SQL];
-
-/**
- * Column documentation for `enriched_pitches` — rendered in the Schema modal
- * and sent (with distinct values) to the LLM as its only knowledge of the data.
- */
-export const ENRICHED_COLUMNS: { name: string; type: string; desc: string }[] = [
-  // identity
-  { name: "pitch_uid", type: "VARCHAR", desc: "Unique pitch id (dedupe key)" },
-  { name: "pa_uid", type: "VARCHAR", desc: "Unique plate appearance id: date_game_inning_half_paOfInning_batter" },
-  { name: "game_id", type: "VARCHAR", desc: "Game identifier" },
-  { name: "game_date", type: "DATE", desc: "Game date" },
-  { name: "batter_name", type: "VARCHAR", desc: "Hitter, 'Last, First'" },
-  { name: "batter_team", type: "VARCHAR", desc: "Hitter's team code (Alabama = 'ALA_CRI')" },
-  { name: "batter_side", type: "VARCHAR", desc: "'R' or 'L' (side actually batted from on this pitch)" },
-  { name: "pitcher_name", type: "VARCHAR", desc: "Pitcher, 'Last, First'" },
-  { name: "pitcher_throws", type: "VARCHAR", desc: "'R' (vs RHP) or 'L' (vs LHP)" },
-  { name: "pitcher_team", type: "VARCHAR", desc: "Pitcher's team code" },
-  { name: "inning", type: "INTEGER", desc: "Inning" },
-  { name: "top_bottom", type: "VARCHAR", desc: "'Top' or 'Bottom'" },
-  { name: "pa_of_inning", type: "INTEGER", desc: "PA number within the half inning" },
-  { name: "pitch_of_pa", type: "INTEGER", desc: "Pitch number within the PA as exported" },
-  { name: "pa_pitch_seq", type: "BIGINT", desc: "1-based pitch order within the PA (use this for ordering)" },
-  { name: "pa_num_in_game", type: "BIGINT", desc: "Hitter's Nth plate appearance of the game (1 = first AB)" },
-  { name: "times_faced_pitcher", type: "BIGINT", desc: "Nth time this hitter faced this pitcher in the game" },
-  // count & situation
-  { name: "balls", type: "INTEGER", desc: "Balls BEFORE the pitch (0-3)" },
-  { name: "strikes", type: "INTEGER", desc: "Strikes BEFORE the pitch (0-2)" },
-  { name: "count_str", type: "VARCHAR", desc: "Count before the pitch, e.g. '2-0'" },
-  { name: "count_bucket", type: "VARCHAR", desc: "'First Pitch' (0-0), 'Hitter Ahead' (1-0,2-0,3-0,2-1,3-1), 'Even' (1-1,2-2), 'Pitcher Ahead' (0-1,0-2,1-2), 'Full' (3-2)" },
-  { name: "two_strikes", type: "BOOLEAN", desc: "strikes = 2" },
-  { name: "outs", type: "INTEGER", desc: "Outs before the pitch" },
-  { name: "base_state", type: "VARCHAR", desc: "Runners as '1-3' style string ('---' empty); NULL when export lacks runner data" },
-  { name: "runners_on", type: "INTEGER", desc: "Number of runners on (NULL if unknown)" },
-  { name: "risp", type: "BOOLEAN", desc: "Runner on 2B or 3B (NULL if unknown)" },
-  { name: "next_count_str", type: "VARCHAR", desc: "Count before the NEXT pitch of the PA (NULL on the last pitch)" },
-  // pitch
-  { name: "pitch_type", type: "VARCHAR", desc: "FF 4-Seam, SI Sinker, FC Cutter, SL Slider, ST Sweeper, CU Curveball, CH Changeup, FS Splitter, KN Knuckleball, OT Other" },
-  { name: "pitch_group", type: "VARCHAR", desc: "'Fastball' (FF/SI/FC), 'Breaking' (SL/ST/CU), 'Offspeed' (CH/FS/KN)" },
-  { name: "hard_soft", type: "VARCHAR", desc: "'H' = fastball family, 'S' = breaking/offspeed" },
-  { name: "rel_speed", type: "DOUBLE", desc: "Velocity, mph" },
-  { name: "spin_rate", type: "DOUBLE", desc: "Spin rate, rpm" },
-  { name: "induced_vert_break", type: "DOUBLE", desc: "Induced vertical break, inches" },
-  { name: "horz_break", type: "DOUBLE", desc: "Horizontal break, inches" },
-  // location
-  { name: "plate_loc_side", type: "DOUBLE", desc: "Feet from plate center, CATCHER'S VIEW, + = catcher's right (1B side)" },
-  { name: "plate_loc_height", type: "DOUBLE", desc: "Feet above ground" },
-  { name: "in_zone", type: "BOOLEAN", desc: "Rulebook zone: |side| <= 0.83 and 1.5 <= height <= 3.5" },
-  { name: "attack_zone", type: "VARCHAR", desc: "'Heart', 'Shadow', 'Chase', 'Waste' (Statcast-style bands)" },
-  { name: "zone_cell", type: "INTEGER", desc: "1-9 = 3x3 in-zone grid (catcher's view, 1 = top-left), 11 up-left, 12 up-right, 13 down-left, 14 down-right" },
-  { name: "loc_vertical", type: "VARCHAR", desc: "'Up' (>= upper third), 'Middle', 'Down' (<= lower third)" },
-  { name: "loc_horizontal_rel", type: "VARCHAR", desc: "Relative to the batter: 'In', 'Middle', 'Away'" },
-  { name: "location_label", type: "VARCHAR", desc: "loc_vertical || '-' || loc_horizontal_rel, e.g. 'Up-In', 'Down-Away'" },
-  { name: "inside_offset", type: "DOUBLE", desc: "Feet toward the batter (+ = inside, - = away)" },
-  // outcome per pitch
-  { name: "pitch_call", type: "VARCHAR", desc: "'InPlay','StrikeCalled','StrikeSwinging','FoulBall','BallCalled','HitByPitch'" },
-  { name: "is_swing", type: "BOOLEAN", desc: "StrikeSwinging, FoulBall or InPlay" },
-  { name: "is_take", type: "BOOLEAN", desc: "NOT is_swing" },
-  { name: "is_whiff", type: "BOOLEAN", desc: "StrikeSwinging" },
-  { name: "is_contact", type: "BOOLEAN", desc: "FoulBall or InPlay" },
-  { name: "is_foul", type: "BOOLEAN", desc: "FoulBall" },
-  { name: "is_in_play", type: "BOOLEAN", desc: "InPlay" },
-  { name: "is_called_strike", type: "BOOLEAN", desc: "StrikeCalled" },
-  { name: "is_ball", type: "BOOLEAN", desc: "BallCalled" },
-  { name: "is_strike", type: "BOOLEAN", desc: "Any strike (called, swinging, foul, in play)" },
-  { name: "is_chase", type: "BOOLEAN", desc: "Swing at a pitch outside the zone" },
-  { name: "is_freeze", type: "BOOLEAN", desc: "TAKE on a pitch inside the zone (the 'freeze' metric)" },
-  { name: "is_called_strike_three", type: "BOOLEAN", desc: "PA-ending called strike three (looking K)" },
-  { name: "exit_speed", type: "DOUBLE", desc: "Exit velocity, mph (balls in play)" },
-  { name: "launch_angle", type: "DOUBLE", desc: "Launch angle, degrees" },
-  { name: "is_hard_hit", type: "BOOLEAN", desc: "In play with EV >= 95" },
-  { name: "is_weak_contact", type: "BOOLEAN", desc: "In play with EV < 80 or LA > 50" },
-  { name: "hit_type", type: "VARCHAR", desc: "GroundBall / LineDrive / FlyBall / Popup when tagged" },
-  { name: "play_result", type: "VARCHAR", desc: "Result recorded on this pitch: Single, Double, Triple, HomeRun, Out, Sacrifice, Error, FieldersChoice, Walk, Strikeout, HitByPitch (NULL mid-PA)" },
-  // sequencing
-  { name: "prev_pitch_type", type: "VARCHAR", desc: "Previous pitch type in this PA (NULL on first pitch)" },
-  { name: "prev_2_pitch_type", type: "VARCHAR", desc: "Pitch type two pitches back" },
-  { name: "prev_pitch_group", type: "VARCHAR", desc: "Previous pitch group" },
-  { name: "prev_2_pitch_group", type: "VARCHAR", desc: "Pitch group two pitches back" },
-  { name: "prev_pitch_call", type: "VARCHAR", desc: "Previous pitch call" },
-  { name: "prev_is_swing", type: "BOOLEAN", desc: "Swung at previous pitch" },
-  { name: "prev_is_take", type: "BOOLEAN", desc: "Took previous pitch" },
-  { name: "prev_is_whiff", type: "BOOLEAN", desc: "Whiffed on previous pitch" },
-  { name: "prev_is_freeze", type: "BOOLEAN", desc: "Froze on (took in-zone) previous pitch" },
-  { name: "prev_in_zone", type: "BOOLEAN", desc: "Previous pitch was in the zone" },
-  { name: "prev_plate_loc_side", type: "DOUBLE", desc: "Previous pitch side location" },
-  { name: "prev_plate_loc_height", type: "DOUBLE", desc: "Previous pitch height" },
-  { name: "prev_rel_speed", type: "DOUBLE", desc: "Previous pitch velocity" },
-  { name: "prev_attack_zone", type: "VARCHAR", desc: "Previous pitch attack zone" },
-  { name: "prev_loc_vertical", type: "VARCHAR", desc: "Previous pitch Up/Middle/Down" },
-  { name: "prev_loc_horizontal_rel", type: "VARCHAR", desc: "Previous pitch In/Middle/Away" },
-  { name: "prev_location_label", type: "VARCHAR", desc: "Previous pitch e.g. 'Up-In'" },
-  { name: "prev_count_str", type: "VARCHAR", desc: "Count before the previous pitch" },
-  { name: "prev_hard_soft", type: "VARCHAR", desc: "Previous pitch H/S" },
-  { name: "next_pitch_type", type: "VARCHAR", desc: "Next pitch type in the PA" },
-  { name: "next_pitch_call", type: "VARCHAR", desc: "Next pitch call in the PA" },
-  { name: "next_is_swing", type: "BOOLEAN", desc: "Swung at the next pitch" },
-  { name: "velo_delta_from_prev", type: "DOUBLE", desc: "rel_speed - prev_rel_speed (negative = slower than last pitch)" },
-  { name: "vertical_tunnel_delta", type: "DOUBLE", desc: "plate_loc_height - prev_plate_loc_height (feet)" },
-  { name: "horizontal_tunnel_delta", type: "DOUBLE", desc: "plate_loc_side - prev_plate_loc_side (feet, catcher's view)" },
-  { name: "pitch_sequence_str", type: "VARCHAR", desc: "PA sequence through this pitch, e.g. 'FF (Take-B) -> SL (Whiff) -> CU (Take-K)'" },
-  { name: "pa_sequence_full", type: "VARCHAR", desc: "Entire PA sequence (same on every pitch of the PA)" },
-  { name: "seq_hs_3", type: "VARCHAR", desc: "Hard/soft code of prev2, prev, current, e.g. 'HHS'" },
-  { name: "pa_hs_sequence", type: "VARCHAR", desc: "Hard/soft code of the whole PA, e.g. 'HSHS'" },
-  { name: "pa_first3_hs", type: "VARCHAR", desc: "First 3 pitches of the PA as H/S, e.g. 'HHS'" },
-  { name: "consecutive_breaking", type: "BIGINT", desc: "Breaking balls in a row ending at this pitch (0 if not breaking)" },
-  { name: "pa_max_breaking_streak", type: "BIGINT", desc: "Longest run of consecutive breaking balls in the PA" },
-  { name: "is_first_pitch_of_pa", type: "BOOLEAN", desc: "First pitch of the PA" },
-  { name: "is_pa_terminal_pitch", type: "BOOLEAN", desc: "Last pitch of the PA" },
-  // PA-level (repeated on every pitch of the PA)
-  { name: "pa_pitch_count", type: "BIGINT", desc: "Pitches in the PA" },
-  { name: "pa_result", type: "VARCHAR", desc: "Final PA result (same on every pitch of the PA): Single, Double, Triple, HomeRun, Out, Sacrifice, Error, FieldersChoice, Walk, Strikeout, HitByPitch, Incomplete" },
-  { name: "pa_final_count", type: "VARCHAR", desc: "Count before the PA's last pitch" },
-  { name: "pa_first_pitch_type", type: "VARCHAR", desc: "First pitch type of the PA" },
-  { name: "pa_first_pitch_call", type: "VARCHAR", desc: "First pitch call of the PA" },
-  { name: "pa_start_outs", type: "INTEGER", desc: "Outs when the PA started" },
-  { name: "pa_start_base_state", type: "VARCHAR", desc: "Base state when the PA started" },
-  { name: "pa_is_hit", type: "BOOLEAN", desc: "PA ended in a hit" },
-  { name: "pa_is_k", type: "BOOLEAN", desc: "PA ended in a strikeout" },
-  { name: "pa_is_k_looking", type: "BOOLEAN", desc: "PA ended in a called strike three" },
-  { name: "pa_is_bb", type: "BOOLEAN", desc: "PA ended in a walk" },
-  { name: "pa_is_ab", type: "BOOLEAN", desc: "PA counts as an official at-bat" },
-  { name: "pa_total_bases", type: "INTEGER", desc: "Total bases from the PA" },
-  { name: "pa_is_weak_contact", type: "BOOLEAN", desc: "PA ended on a weakly hit ball in play" },
-  { name: "source_file", type: "VARCHAR", desc: "CSV the pitch came from" },
-  { name: "video_url", type: "VARCHAR", desc: "Video link if exported" },
-];
-
-/** Columns whose distinct values are worth sending to the LLM. */
-export const DISTINCT_VALUE_COLUMNS = [
-  "pitch_type",
-  "pitch_group",
-  "pitch_call",
-  "count_str",
-  "count_bucket",
-  "attack_zone",
-  "location_label",
-  "pa_result",
-  "pitcher_throws",
-  "batter_side",
-  "batter_team",
-  "hit_type",
-];
+/** Tables/views older versions created; dropped on rebuild to free memory. Derived data only. */
+export const DROP_LEGACY_SQL = ["DROP VIEW IF EXISTS enriched_pitches_view", "DROP TABLE IF EXISTS pitches"];

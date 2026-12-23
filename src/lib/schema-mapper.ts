@@ -79,11 +79,23 @@ export interface NormalizedPitch {
   distance: number | null;
   bearing: number | null;
   video_url: string | null;
+  // --- added in v2; absent (NULL) on rows restored from a v1 snapshot ---
+  batter_name_raw: string | null; // exactly as exported, before any normalization
+  play_result_raw: string | null;
+  kor_bb_raw: string | null;
+  rel_side: number | null; // feet, same orientation as plate_loc_side
+  rel_height: number | null;
+  extension: number | null;
+  vert_appr_angle: number | null;
 }
 
 export type SourceFormat = "TrackMan" | "TruMedia" | "Generic";
 
-/** DuckDB column types for `pitches_raw`, in insertion order. Must stay in sync with NormalizedPitch. */
+/**
+ * DuckDB column types for `pitches_raw`. Must stay in sync with NormalizedPitch.
+ * APPEND ONLY: saved snapshots are restored by column name, and columns a
+ * snapshot does not have come back as NULL.
+ */
 export const RAW_COLUMNS: ReadonlyArray<readonly [keyof NormalizedPitch, string]> = [
   ["pitch_uid", "VARCHAR"],
   ["source_file", "VARCHAR"],
@@ -128,6 +140,13 @@ export const RAW_COLUMNS: ReadonlyArray<readonly [keyof NormalizedPitch, string]
   ["distance", "DOUBLE"],
   ["bearing", "DOUBLE"],
   ["video_url", "VARCHAR"],
+  ["batter_name_raw", "VARCHAR"],
+  ["play_result_raw", "VARCHAR"],
+  ["kor_bb_raw", "VARCHAR"],
+  ["rel_side", "DOUBLE"],
+  ["rel_height", "DOUBLE"],
+  ["extension", "DOUBLE"],
+  ["vert_appr_angle", "DOUBLE"],
 ];
 
 // ---------------------------------------------------------------------------
@@ -135,7 +154,7 @@ export const RAW_COLUMNS: ReadonlyArray<readonly [keyof NormalizedPitch, string]
 // `headerKey()` (lowercase, alphanumerics only). First match wins, so list the
 // most specific spelling first.
 // ---------------------------------------------------------------------------
-type AliasField =
+export type AliasField =
   | "pitch_uid"
   | "game_id"
   | "game_date"
@@ -175,6 +194,9 @@ type AliasField =
   | "induced_vert_break"
   | "horz_break"
   | "rel_side"
+  | "rel_height"
+  | "extension"
+  | "vert_appr_angle"
   | "plate_loc_side"
   | "plate_loc_height"
   | "exit_speed"
@@ -223,6 +245,9 @@ export const HEADER_ALIASES: Record<AliasField, string[]> = {
   induced_vert_break: ["inducedvertbreak", "inducedverticalbreak", "ivb", "indvertbrk", "vertbreakinduced", "inducedvb"],
   horz_break: ["horzbreak", "horizontalbreak", "horzbrk", "hb", "hbreak", "horbreak"],
   rel_side: ["relside", "releaseside", "releasex", "relx"],
+  rel_height: ["relheight", "releaseheight", "releasez", "relz"],
+  extension: ["extension", "releaseextension", "ext"],
+  vert_appr_angle: ["vertapprangle", "verticalapproachangle", "vaa"],
   plate_loc_side: ["platelocside", "platelocationside", "platex", "locx", "px", "pitchlocx", "horizontallocation", "xloc", "platelocx"],
   plate_loc_height: ["platelocheight", "platelocationheight", "platez", "locz", "pz", "pitchlocz", "verticallocation", "zloc", "platelocz"],
   exit_speed: ["exitspeed", "exitvelo", "exitvelocity", "launchspeed", "hitspeed", "ev"],
@@ -381,7 +406,8 @@ const PITCH_CALL_MAP: Record<string, NormalizedPitchCall> = {
   strikecalled: "StrikeCalled", calledstrike: "StrikeCalled", automaticstrike: "StrikeCalled", strikelooking: "StrikeCalled", lookingstrike: "StrikeCalled",
   strikeswinging: "StrikeSwinging", swingingstrike: "StrikeSwinging", swingingstrikeblocked: "StrikeSwinging", whiff: "StrikeSwinging",
   swingandmiss: "StrikeSwinging", swingmiss: "StrikeSwinging", missedbunt: "StrikeSwinging", strikeswing: "StrikeSwinging",
-  foulball: "FoulBall", foul: "FoulBall", foulballfieldable: "FoulBall", foulballnotfieldable: "FoulBall", foultip: "FoulBall",
+  foulball: "FoulBall", foul: "FoulBall", foulballfieldable: "FoulBall", foulballnotfieldable: "FoulBall", // By rule a caught foul tip is a swinging strike (strike three with two strikes).
+  foultip: "StrikeSwinging", foultipbunt: "StrikeSwinging",
   foulbunt: "FoulBall", foulpitchout: "FoulBall",
   inplay: "InPlay", hitintoplay: "InPlay", inplayout: "InPlay", inplayouts: "InPlay", inplaynoout: "InPlay", inplayruns: "InPlay",
   ballinplay: "InPlay", bip: "InPlay",
@@ -416,10 +442,14 @@ export function normalizeResult(raw: unknown): string | null {
   if (k.includes("triple") && !k.includes("play")) return "Triple";
   if (k.includes("double") && !k.includes("play")) return "Double";
   if (k.includes("single")) return "Single";
+  if (k.includes("sac") && k.includes("fly")) return "SacFly";
+  if (k === "sf") return "SacFly";
+  if ((k.includes("sac") && k.includes("bunt")) || k === "sh") return "SacBunt";
+  // TrackMan writes a bare "Sacrifice"; SQL separates fly from bunt using the batted-ball type.
   if (k.includes("sac")) return "Sacrifice";
   if (k.includes("fielderschoice") || k === "fc") return "FieldersChoice";
   if (k.includes("error")) return "Error";
-  if (k.includes("interference")) return "Other";
+  if (k.includes("interference")) return "CatchersInterference";
   if (k.includes("out") || k.includes("doubleplay") || k.includes("tripleplay") || k === "dp" || k === "gidp") return "Out";
   return null;
 }
@@ -593,7 +623,9 @@ export function mapFile(records: Record<string, string>[], headers: string[], op
     const playRes = normalizeResult(get(rec, "play_result"));
     const paHint = normalizeResult(get(rec, "pa_result"));
     let eventResult: string | null = null;
-    if (pitchCall === "InPlay") eventResult = playRes ?? (paHint && !["Strikeout", "Walk", "HitByPitch"].includes(paHint) ? paHint : "Out");
+    // A ball in play with no recorded result is NOT assumed to be an out: it stays unknown and is
+    // left out of AVG/OBP/SLG (counted on the Data Quality page instead).
+    if (pitchCall === "InPlay") eventResult = playRes ?? (paHint && !["Strikeout", "Walk", "HitByPitch"].includes(paHint) ? paHint : "InPlayUnknown");
     else if (korbb === "Strikeout" || korbb === "Walk") eventResult = korbb;
     else if (pitchCall === "HitByPitch") eventResult = "HitByPitch";
     lastWasTerminal = eventResult !== null;
@@ -620,6 +652,8 @@ export function mapFile(records: Record<string, string>[], headers: string[], op
 
     const side = num(get(rec, "plate_loc_side"));
     const height = num(get(rec, "plate_loc_height"));
+    const relSide = num(get(rec, "rel_side"));
+    const relHeight = num(get(rec, "rel_height"));
     const paOfInning = needPa ? paCounter : int(get(rec, "pa_of_inning"));
     const pitchOfPa = needPitchOfPa ? pitchCounter : int(get(rec, "pitch_of_pa"));
     const uid =
@@ -670,6 +704,13 @@ export function mapFile(records: Record<string, string>[], headers: string[], op
       distance: num(get(rec, "distance")),
       bearing: num(get(rec, "bearing")),
       video_url: clean(get(rec, "video_url")),
+      batter_name_raw: get(rec, "batter_name") ?? null,
+      play_result_raw: clean(get(rec, "play_result")) ?? clean(get(rec, "pa_result")),
+      kor_bb_raw: clean(get(rec, "kor_bb")),
+      rel_side: relSide === null ? null : round3(relSide * unit * sideSign),
+      rel_height: relHeight === null ? null : round3(relHeight * unit),
+      extension: num(get(rec, "extension")),
+      vert_appr_angle: num(get(rec, "vert_appr_angle")),
     });
   });
 
@@ -716,6 +757,10 @@ export const FIELD_LABELS: Partial<Record<AliasField, string>> = {
   exit_speed: "Exit Velo",
   launch_angle: "Launch Angle",
   video_url: "Video",
+  rel_side: "Release Side",
+  rel_height: "Release Height",
+  extension: "Extension",
+  vert_appr_angle: "Vertical Approach Angle",
   base_state: "Base State",
 };
 

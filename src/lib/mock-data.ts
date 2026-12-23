@@ -439,7 +439,8 @@ interface SimRow {
 function simulateSeason(seed = 20260214, games = 40): SimRow[] {
   const rng = new Rng(seed);
   const rows: SimRow[] = [];
-  const start = Date.UTC(2026, 1, 13); // Feb 13, 2026
+  const start = Date.UTC(2026, 0, 28); // spring games land from mid-February on
+  const FALL_START = Date.UTC(2025, 9, 3);
 
   for (let g = 0; g < games; g++) {
     const opp = OPP_TEAMS[g % OPP_TEAMS.length];
@@ -447,7 +448,8 @@ function simulateSeason(seed = 20260214, games = 40): SimRow[] {
     const homeTeam = home ? DEMO_TEAM_CODE : opp;
     const awayTeam = home ? opp : DEMO_TEAM_CODE;
     const dayOffset = Math.floor(g * 2.4) + (g % 3 === 0 ? 0 : 1);
-    const date = new Date(start + dayOffset * 86400000).toISOString().slice(0, 10);
+    // The first ten games are fall ball (from Oct 3, 2025); the rest are spring.
+    const date = new Date((g < 10 ? FALL_START : start) + dayOffset * 86400000).toISOString().slice(0, 10);
     const gameId = `${date.replace(/-/g, "")}-${homeTeam}-${awayTeam}-1`;
 
     // Our lineup: 8 regulars + Hargrove/Lyle platoon in the 9 spot.

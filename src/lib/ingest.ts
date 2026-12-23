@@ -5,12 +5,14 @@
  */
 import Papa from "papaparse";
 import { mapFile, RAW_COLUMNS, type ColumnMapping, type MapFileResult, type NormalizedPitch } from "@/lib/schema-mapper";
-import { createRawTableSql, readRawCsvSql, REBUILD_SQL } from "@/lib/sql/schema";
+import { BUILD_ENRICHED_SQL, createRawTableSql, DROP_LEGACY_SQL, readRawCsvSql } from "@/lib/sql/schema";
+import { applyIdentity, EMPTY_IDENTITY, type IdentityState, type PlayerSource } from "@/lib/identity";
 
 export type Row = Record<string, unknown>;
 
 export interface DbAdapter {
-  query<T extends object = Row>(sql: string): Promise<T[]>;
+  /** `params` bind to `?` placeholders. */
+  query<T extends object = Row>(sql: string, params?: (string | number)[]): Promise<T[]>;
   exec(sql: string): Promise<void>;
   /** Makes `text` readable by SQL under `name` (e.g. read_csv('name')). Returns the path SQL should use. */
   registerText(name: string, text: string): Promise<string>;
@@ -50,8 +52,12 @@ export async function ensureRawTable(db: DbAdapter): Promise<void> {
   await db.exec(createRawTableSql());
 }
 
-export async function rebuildDerived(db: DbAdapter): Promise<void> {
-  for (const sql of REBUILD_SQL) await db.exec(sql);
+/** pitches_raw + approved identities → enriched_pitches. Returns the source spellings it found. */
+export async function rebuildDerived(db: DbAdapter, identity: IdentityState = EMPTY_IDENTITY): Promise<PlayerSource[]> {
+  for (const sql of DROP_LEGACY_SQL) await db.exec(sql);
+  const sources = await applyIdentity(db, identity);
+  await db.exec(BUILD_ENRICHED_SQL);
+  return sources;
 }
 
 /** NULL marker for the staging CSV (distinct from an empty string). */
@@ -87,6 +93,12 @@ async function insertRows(db: DbAdapter, rows: NormalizedPitch[], seq: number): 
   }
 }
 
+function missingFieldsMessage(m: ColumnMapping): string {
+  const need = [["batter_name", "a batter name"], ["pitch_call", "a pitch call/result"]] as const;
+  const gone = need.filter(([k]) => !m.mapped[k]).map(([, l]) => l);
+  return gone.length ? `No usable pitches: could not find ${gone.join(" or ")} column.` : "No usable pitches: every row was missing a batter or a pitch call.";
+}
+
 /**
  * Parses, maps and loads CSV files, then rebuilds pitches/enriched tables.
  * Re-uploading a file that overlaps existing data is safe: pitches dedupe on pitch_uid.
@@ -95,6 +107,7 @@ export async function ingestCsvFiles(
   db: DbAdapter,
   files: { name: string; text: string }[],
   onProgress?: (msg: string) => void,
+  identity: IdentityState = EMPTY_IDENTITY,
 ): Promise<IngestResult> {
   await ensureRawTable(db);
   const seqRow = await db.query<{ seq: number }>("SELECT coalesce(max(ingest_seq), 0) + 1 AS seq FROM pitches_raw");
@@ -129,6 +142,8 @@ export async function ingestCsvFiles(
         sideConvention: result.sideConvention,
         units: result.units,
       });
+      if (result.rows.length === 0)
+        report.error = records.length === 0 ? "The file has no data rows." : missingFieldsMessage(result.mapping);
       if (result.rows.length > 0) {
         onProgress?.(`Loading ${result.rows.length.toLocaleString()} pitches from ${file.name}`);
         await insertRows(db, result.rows, seq * 1000 + i);
@@ -141,13 +156,24 @@ export async function ingestCsvFiles(
   }
 
   onProgress?.("Building sequence windows (LAG/LEAD per plate appearance)");
-  await rebuildDerived(db);
+  await rebuildDerived(db, identity);
   return { files: reports, insertedRows: inserted };
+}
+
+export interface GameRow {
+  game_id: string;
+  game_date: string | null;
+  pitches: number;
+  /** Batting teams seen in the game. */
+  teams: string[];
+  /** Every pitch is one team against itself. */
+  intrasquad: boolean;
 }
 
 export interface DatasetSummary {
   pitches: number;
   pas: number;
+  completePas: number;
   games: number;
   hitters: number;
   ourHitters: number;
@@ -155,28 +181,35 @@ export interface DatasetSummary {
   maxDate: string | null;
   files: { source_file: string; source_format: string; pitches: number }[];
   teams: { batter_team: string | null; pitches: number }[];
+  gameList: GameRow[];
 }
 
+/** Everything imported, before any filter. */
 export async function getDatasetSummary(db: DbAdapter, ourTeam: string): Promise<DatasetSummary | null> {
-  const exists = await db.query<{ n: number }>(
-    "SELECT count(*) AS n FROM information_schema.tables WHERE table_name = 'enriched_pitches'",
-  );
+  const exists = await db.query<{ n: number }>("SELECT count(*) AS n FROM information_schema.tables WHERE table_name = 'enriched_pitches'");
   if (!Number(exists[0]?.n)) return null;
-  const [s] = await db.query<Row>(`
-    SELECT count(*) AS pitches, count(DISTINCT pa_uid) AS pas, count(DISTINCT game_id) AS games,
-           count(DISTINCT batter_name) AS hitters,
-           count(DISTINCT batter_name) FILTER (WHERE batter_team = '${ourTeam.replace(/'/g, "''")}') AS our_hitters,
-           CAST(min(game_date) AS VARCHAR) AS min_date, CAST(max(game_date) AS VARCHAR) AS max_date
-    FROM enriched_pitches`);
+  const [s] = await db.query<Row>(
+    `SELECT count(*) AS pitches, count(*) FILTER (WHERE is_pa_terminal_pitch) AS pas,
+            count(*) FILTER (WHERE is_pa_terminal_pitch AND pa_is_complete) AS complete_pas,
+            count(DISTINCT game_id) AS games, count(DISTINCT batter_name) AS hitters,
+            count(DISTINCT batter_name) FILTER (WHERE batter_team = ?) AS our_hitters,
+            CAST(min(game_date) AS VARCHAR) AS min_date, CAST(max(game_date) AS VARCHAR) AS max_date
+     FROM enriched_pitches`,
+    [ourTeam],
+  );
   const files = await db.query<{ source_file: string; source_format: string; pitches: number }>(
     "SELECT source_file, any_value(source_format) AS source_format, count(*) AS pitches FROM enriched_pitches GROUP BY 1 ORDER BY 1",
   );
-  const teams = await db.query<{ batter_team: string | null; pitches: number }>(
-    "SELECT batter_team, count(*) AS pitches FROM enriched_pitches GROUP BY 1 ORDER BY 2 DESC",
+  const teams = await db.query<{ batter_team: string | null; pitches: number }>("SELECT batter_team, count(*) AS pitches FROM enriched_pitches GROUP BY 1 ORDER BY 2 DESC");
+  const games = await db.query<Row>(
+    `SELECT game_id, CAST(min(game_date) AS VARCHAR) AS game_date, count(*) AS pitches, string_agg(DISTINCT batter_team, ',') AS teams,
+            count(*) FILTER (WHERE batter_team IS NOT DISTINCT FROM pitcher_team AND batter_team IS NOT NULL) = count(*) AS intra
+     FROM enriched_pitches GROUP BY 1 ORDER BY 2, 1`,
   );
   return {
     pitches: Number(s.pitches),
     pas: Number(s.pas),
+    completePas: Number(s.complete_pas),
     games: Number(s.games),
     hitters: Number(s.hitters),
     ourHitters: Number(s.our_hitters),
@@ -184,5 +217,6 @@ export async function getDatasetSummary(db: DbAdapter, ourTeam: string): Promise
     maxDate: (s.max_date as string) ?? null,
     files: files.map((f) => ({ ...f, pitches: Number(f.pitches) })),
     teams: teams.map((t) => ({ ...t, pitches: Number(t.pitches) })),
+    gameList: games.map((g) => ({ game_id: String(g.game_id), game_date: (g.game_date as string) ?? null, pitches: Number(g.pitches), teams: g.teams ? String(g.teams).split(",").sort() : [], intrasquad: Boolean(g.intra) })),
   };
 }
