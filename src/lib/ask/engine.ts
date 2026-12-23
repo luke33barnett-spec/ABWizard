@@ -5,8 +5,8 @@
  */
 import { displayName, fmtDate, lastName, PITCH_TYPE_NAME } from "@/lib/baseball";
 import type { Row } from "@/lib/ingest";
-import { commonSequencesSql, scopeOnly } from "@/lib/sequence";
-import { Binder, describeFilter, whereBound, whereSql, type PitchFilter } from "@/lib/stats/filters";
+import { commonSequencesSql } from "@/lib/sequence";
+import { Binder, describeFilter, overallScope, whereBound, whereSql, type PitchFilter } from "@/lib/stats/filters";
 import { diffInterval, wilson } from "@/lib/stats/math";
 import { enough, evaluate, fmtDiff, fmtMetric, fmtValue, isMetricId, METRICS, metricCols, readMetric, sumRows, type MetricId, type MetricValue } from "@/lib/stats/registry";
 import { perPaSql, rolling } from "@/lib/stats/rolling";
@@ -69,14 +69,6 @@ const SPLIT_SQL: Record<SplitBy, { sql: string; label: string; word: string; ord
   outs: { sql: "CAST(outs AS VARCHAR)", label: "Outs", word: "number of outs", order: ["0", "1", "2"] },
 };
 const splitValueLabel = (by: SplitBy, v: string): string => (by === "pitchType" ? (PITCH_TYPE_NAME[v] ?? v) : by === "hand" ? `vs ${v}HP` : by === "outs" ? `${v} out${v === "1" ? "" : "s"}` : by === "location" ? v.replace("-", " ").toLowerCase().replace(/^./, (c) => c.toUpperCase()) : v);
-
-const PITCH_FIELDS: (keyof PitchFilter)[] = ["pitchTypes", "pitchGroups", "counts", "buckets", "twoStrikes", "attackZones", "inZone", "vertical", "horizontal", "beyond", "zoneCells", "veloMin", "veloMax", "veloOver", "veloUnder", "risp", "outs", "swing", "calls", "hardHit", "terminal", "paResults", "kLooking", "prev", "pitcherHand", "batterSide"];
-/** Who/when only: qualification counts every plate appearance, whatever pitch filters are on. */
-function overall(f: PitchFilter): PitchFilter {
-  const o = { ...f };
-  for (const k of PITCH_FIELDS) delete o[k];
-  return o;
-}
 
 /** Deterministic phrase variety: the same question always picks the same wording. */
 function pick(seed: string, options: string[]): string {
@@ -162,7 +154,7 @@ export async function answerQuestion(raw: AskQuery, ctx: AskContext): Promise<An
     const b = new Binder();
     const text = `WITH qualified AS (
   SELECT batter_name, count(*) FILTER (WHERE is_pa_terminal_pitch AND pa_is_complete) AS overall_pa
-  FROM enriched_pitches WHERE ${whereBound(overall(f), b)} GROUP BY 1
+  FROM enriched_pitches WHERE ${whereBound(overallScope(f), b)} GROUP BY 1
 )
 SELECT e.batter_name, any_value(q.overall_pa) AS overall_pa,
   ${metricCols(metrics)}

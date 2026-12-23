@@ -1,6 +1,6 @@
 {
   "name": "abwizard",
-  "version": "0.1.0",
+  "version": "2.0.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -8,15 +8,13 @@
     "prebuild": "node scripts/copy-duckdb-assets.mjs",
     "start": "next start",
     "lint": "eslint",
-    "typecheck": "tsc --noEmit",
-    "postinstall": "node scripts/copy-duckdb-assets.mjs",
-    "verify:data": "tsx scripts/verify-pipeline.ts",
-    "verify:ai": "tsx --conditions=react-server scripts/verify-ai.ts"
+    "typecheck": "next typegen && tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "check": "npm run lint && npm run typecheck && npm test && npm run build",
+    "postinstall": "node scripts/copy-duckdb-assets.mjs"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.10.0",
     "@duckdb/duckdb-wasm": "1.32.0",
-    "@google/genai": "^3.5.0",
     "class-variance-authority": "^0.7.1",
     "client-only": "^0.0.1",
     "clsx": "^2.1.1",
@@ -27,7 +25,6 @@
     "radix-ui": "^1.8.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
-    "server-only": "^0.0.1",
     "tailwind-merge": "^3.7.0",
     "zod": "^4.6.7"
   },

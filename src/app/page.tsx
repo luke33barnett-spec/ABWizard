@@ -1,5 +1,5 @@
-import { TeamOverview } from "@/components/team/TeamOverview";
+import { TeamPage } from "@/components/team/TeamPage";
 
 export default function Page() {
-  return <TeamOverview />;
+  return <TeamPage />;
 }

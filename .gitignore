@@ -43,3 +43,8 @@ next-env.d.ts
 
 # DuckDB-WASM bundles copied from node_modules at install time
 /public/duckdb/
+
+# Private team data must never be committed
+*.csv
+*.csv.gz
+*.abw

@@ -1,90 +1,212 @@
 @import "tailwindcss";
 
 /*
- * ABWizard design tokens — institutional dark analytics UI with Alabama
- * Crimson Tide accents (CLAUDE.md §B.6). Crimson is a CHROME color (buttons,
- * active states, brand); data marks use the validated chart palette below.
- * Chart palette validated with the dataviz validator against #0f1522
- * (all-pairs, CVD-safe): fb/brk/off.
+ * ABWizard visual system. Every color is a token with a dark and a light value;
+ * components never use raw hex. Crimson is brand and controls only, never data.
+ * Pitch-family colors were checked for color-vision deficiency on both surfaces.
  */
-@theme {
-  --color-bg: #090d16;
-  --color-surface: #0f1522;
-  --color-surface-2: #141c2c;
-  --color-surface-3: #1b2538;
-  --color-line: #1f2a3d;
-  --color-line-strong: #2c3a52;
-  --color-ink: #e6e9ef;
-  --color-ink-2: #a8b0be;
-  --color-ink-3: #737c8e;
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
-  --color-crimson: #9e1b32;
-  --color-crimson-hi: #b8223d;
-  --color-crimson-text: #f07a8f;
-  --color-capstone: #828a8f;
-
-  /* Data: pitch groups (categorical, all-pairs validated) */
-  --color-fb: #3987e5;
-  --color-brk: #d95926;
-  --color-off: #199e70;
-
-  /* Data: diverging poles (vs-team deltas) + neutral midpoint */
-  --color-div-lo: #2a78d6;
-  --color-div-mid: #262d3a;
-  --color-div-hi: #c6403f;
-
-  /* Status (reserved; always paired with an icon/label) */
-  --color-good: #0ca30c;
-  --color-warn: #fab219;
-  --color-serious: #ec835a;
-  --color-critical: #d03b3b;
-
-  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #090e17;
+  --surface: #101827;
+  --surface-2: #172133;
+  --surface-3: #1f2b41;
+  --line: #263348;
+  --line-strong: #3a4a66;
+  --ink: #f5f7fa;
+  --ink-2: #a6b2c4;
+  --ink-3: #8a98ad;
+  --crimson: #9e1b32;
+  --crimson-hi: #c72c48;
+  --accent: #f2798c;
+  --good: #38c7a0;
+  --bad: #f16b76;
+  --neutral: #94a3b8;
+  --warn: #f0b84a;
+  --fb: #3987e5;
+  --brk: #d95926;
+  --off: #199e70;
+  --mark: #5b9cf0;
+  --s1: #3987e5;
+  --s2: #d95926;
+  --s3: #199e70;
+  --s4: #c98500;
+  --div-mid: #1f2b41;
+  --div-lo: #2a78d6;
+  --div-hi: #b7791f;
+  --div-good: #16866a;
+  --div-bad: #b93a48;
+}
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f3f5f8;
+  --surface: #ffffff;
+  --surface-2: #f1f4f8;
+  --surface-3: #e4e9f0;
+  --line: #d3dbe5;
+  --line-strong: #a9b6c6;
+  --ink: #101827;
+  --ink-2: #3f4b5e;
+  --ink-3: #5a677a;
+  --crimson: #9e1b32;
+  --crimson-hi: #b32240;
+  --accent: #9e1b32;
+  --good: #0a7458;
+  --bad: #b8283a;
+  --neutral: #5a677a;
+  --warn: #8f5b00;
+  --fb: #2a78d6;
+  --brk: #c2410c;
+  --off: #0f8a5f;
+  --mark: #2a6fc4;
+  --s1: #2a78d6;
+  --s2: #eb6834;
+  --s3: #1baf7a;
+  --s4: #eda100;
+  --div-mid: #eef1f5;
+  --div-lo: #5a9ae6;
+  --div-hi: #dfa03a;
+  --div-good: #3fb492;
+  --div-bad: #ea7d88;
 }
 
-:root {
-  color-scheme: dark;
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-crimson: var(--crimson);
+  --color-crimson-hi: var(--crimson-hi);
+  --color-accent: var(--accent);
+  --color-good: var(--good);
+  --color-bad: var(--bad);
+  --color-neutral: var(--neutral);
+  --color-warn: var(--warn);
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
 }
 
 html,
 body {
-  background: var(--color-bg);
-  color: var(--color-ink);
+  background: var(--bg);
+  color: var(--ink);
 }
-
+html {
+  scroll-padding-top: 8rem;
+}
 body {
   font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
 }
-
-/* Tabular numerals everywhere numbers line up. */
+/* Numbers line up in columns without switching typeface. */
 .num {
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
-
 ::selection {
-  background: color-mix(in oklab, var(--color-crimson) 60%, transparent);
+  background: color-mix(in oklab, var(--crimson) 45%, transparent);
 }
-
-/* Thin, quiet scrollbars for dense tables. */
 * {
   scrollbar-width: thin;
-  scrollbar-color: var(--color-line-strong) transparent;
+  scrollbar-color: var(--line-strong) transparent;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+button:not(:disabled),
+[role="button"],
+select,
+summary {
+  cursor: pointer;
+}
+input[type="checkbox"] {
+  accent-color: var(--crimson-hi);
 }
 
-@keyframes abw-pulse {
-  0%,
-  100% {
-    opacity: 0.35;
-  }
-  50% {
-    opacity: 0.8;
-  }
+/* Skeletons wait a beat, so fast local queries never flash. */
+@keyframes abw-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 .skeleton {
-  animation: abw-pulse 1.6s ease-in-out infinite;
-  background: var(--color-surface-3);
+  background: var(--surface-2);
   border-radius: 6px;
+  animation: abw-in 0.2s 0.15s both;
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Dense tables: sticky header row and sticky first column inside their own scroll area. */
+.tbl {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 14px;
+}
+.tbl th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line-strong);
+  color: var(--ink-2);
+  font-weight: 500;
+  font-size: 13px;
+  padding: 8px 10px;
+  text-align: right;
+  white-space: nowrap;
+}
+.tbl td {
+  border-bottom: 1px solid var(--line);
+  padding: 7px 10px;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.tbl tr:last-child td { border-bottom: 0; }
+.tbl th:first-child,
+.tbl td:first-child,
+.tbl .l { text-align: left; }
+.tbl.pin th:first-child,
+.tbl.pin td:first-child {
+  position: sticky;
+  left: 0;
+  background: var(--surface);
+  z-index: 1;
+}
+.tbl.pin th:first-child { z-index: 3; }
+.tbl tbody tr:hover td { background: var(--surface-2); }
+
+/* Projector / television. */
+[data-present] { font-size: 118%; }
+[data-present] body { font-size: 18px; }
+[data-present] .tbl { font-size: 17px; }
+[data-present] .tbl th { font-size: 16px; }
+[data-present][data-theme="dark"] { --ink-2: #cbd4e1; --ink-3: #aeb9ca; --line: #34425a; }
+
+/* Printing: only the report, one letter page at a time. */
+.sheet { width: 8.5in; }
+@media print {
+  @page { size: letter portrait; margin: 0; }
+  html, body { background: #fff !important; }
+  body { font-size: 10pt; }
+  .no-print { display: none !important; }
+  .print-root { padding: 0 !important; margin: 0 !important; max-width: none !important; }
+  .sheet { box-shadow: none !important; border: 0 !important; margin: 0 !important; break-after: page; }
+  .sheet:last-child { break-after: auto; }
+  * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
 }

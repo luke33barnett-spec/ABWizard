@@ -216,3 +216,11 @@ export function describeFilter(f: PitchFilter): { key: keyof PitchFilter; label:
   }
   return out;
 }
+
+const PITCH_FIELDS: (keyof PitchFilter)[] = ["pitchTypes", "pitchGroups", "counts", "buckets", "twoStrikes", "attackZones", "inZone", "vertical", "horizontal", "beyond", "zoneCells", "veloMin", "veloMax", "veloOver", "veloUnder", "risp", "outs", "swing", "calls", "hardHit", "terminal", "paResults", "kLooking", "prev", "pitcherHand", "batterSide"];
+/** Who/when only: qualification counts every plate appearance, whatever pitch filters are on. */
+export function overallScope(f: PitchFilter): PitchFilter {
+  const o = { ...f };
+  for (const k of PITCH_FIELDS) delete o[k];
+  return o;
+}

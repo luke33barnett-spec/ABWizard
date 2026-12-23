@@ -57,7 +57,6 @@ export async function analyzeSequence(run: Run, steps: PitchFilter[], scope: Pit
   const k = steps.length;
   const b = new Binder();
   const j = joined(steps, scope, b);
-  const uids = `SELECT ${j.last}.pitch_uid FROM ${j.from} WHERE ${j.where}`;
   const target = steps[k - 1];
 
   const q = async (select: string, inSeq: boolean, tail = "") => {
@@ -111,7 +110,6 @@ export async function analyzeSequence(run: Run, steps: PitchFilter[], scope: Pit
   );
   const b2 = new Binder();
   const j2 = joined(steps, scope, b2);
-  void uids;
   const ids = await run(`SELECT ${j2.last}.pitch_uid AS id FROM ${j2.from} WHERE ${j2.where} ORDER BY ${j2.last}.game_date DESC LIMIT 2000`, b2.params);
   const n = (v: unknown) => (v === null || v === undefined ? null : Number(v));
   return {

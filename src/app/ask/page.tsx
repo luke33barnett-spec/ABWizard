@@ -1,8 +1,7 @@
 import type { Metadata } from "next";
-import { QueryWorkbench } from "@/components/QueryWorkbench";
+import { AskPage } from "@/components/ask/AskPage";
 
 export const metadata: Metadata = { title: "Ask ABWizard" };
-
 export default function Page() {
-  return <QueryWorkbench />;
+  return <AskPage />;
 }

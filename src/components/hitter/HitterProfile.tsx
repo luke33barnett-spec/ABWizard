@@ -1,152 +1,109 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect } from "react";
+import { ArrowLeftRight, FileText, Star } from "lucide-react";
+import { Counts } from "@/components/hitter/Counts";
+import { Discipline } from "@/components/hitter/Discipline";
+import { Traits } from "@/components/hitter/Dna";
+import { Freeze } from "@/components/hitter/Freeze";
+import { Overview } from "@/components/hitter/Overview";
+import { PaLog } from "@/components/hitter/PaLog";
+import { Sequences } from "@/components/hitter/Sequences";
+import { Situational } from "@/components/hitter/Situational";
+import { Trends } from "@/components/hitter/Trends";
+import { Zone } from "@/components/hitter/Zone";
 import { useData } from "@/components/providers/DataProvider";
-import { useDuckQuery } from "@/hooks/useDuckQuery";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Stat } from "@/components/ui/stat";
-import { Badge } from "@/components/ui/badge";
-import { CountPanel } from "@/components/hitter/CountPanel";
-import { FreezePanel } from "@/components/hitter/FreezePanel";
-import { SequencePanel } from "@/components/hitter/SequencePanel";
-import { SituationalPanel } from "@/components/hitter/SituationalPanel";
-import { ZonePanel } from "@/components/hitter/ZonePanel";
-import { PaLogPanel } from "@/components/hitter/PaLogPanel";
-import { ScoutResults } from "@/components/scout/ScoutBoard";
-import { hitterHeaderSql, hitterPaSql, numify, slash, type PaAgg, type PitchAgg } from "@/lib/queries";
-import { displayName, fmtAvg, pct, type Rate } from "@/lib/metrics";
-import { describeFilters } from "@/lib/filters";
+import { useScan } from "@/components/providers/ScanProvider";
+import { FindingList, ScanStatus } from "@/components/scout/Finding";
+import { btn, Button, Empty, ErrorNote, Section, Skeleton } from "@/components/ui";
+import { Diff, gap, Term, Val } from "@/components/ui/metric";
+import { useRoster } from "@/hooks/useQuery";
+import { displayName, fmtDate, hitterHref, OUR_TEAM_CODE } from "@/lib/baseball";
+import { matesOf, SIDE_LABEL, type RosterRow } from "@/lib/profile";
+import { describeFilter } from "@/lib/stats/filters";
+import { fmtValue, readMetric, type MetricId } from "@/lib/stats/registry";
+import { cn } from "@/lib/utils";
 
-type HeaderRow = PitchAgg & {
-  me: boolean;
-  fp_n: number;
-  fp_sw: number;
-  ts_sw: number;
-  ts_wh: number;
-  ev_avg: number | null;
-  ev_max: number | null;
-  side_any: string | null;
-  sides: number;
-  first_date: string | null;
-  last_date: string | null;
-  games: number;
-};
+const VIEWS = [["overview", "Overview"], ["discipline", "Plate Discipline"], ["counts", "Counts"], ["freeze", "Freeze Report"], ["sequences", "Sequencing"], ["situational", "Situational"], ["zone", "Zone"], ["trends", "Trends"], ["scout", "Auto-Scout"], ["log", "PA Log"]] as const;
+type V = (typeof VIEWS)[number][0];
+const SUM: MetricId[] = ["ops", "k", "bb", "chase", "whiff", "heart_swing", "hard_hit"];
 
-function vs(me: Rate, team: Rate | null) {
-  const m = me.den ? me.num / me.den : null;
-  const t = team && team.den ? team.num / team.den : null;
-  return {
-    value: pct(m),
-    sub: `${me.num}/${me.den}${t !== null ? ` · tm ${pct(t, 0)}` : ""}`,
-  };
+export function SummaryRow({ hitter, roster }: { hitter: string; roster: RosterRow[] }) {
+  const me = roster.find((r) => r.batter_name === hitter);
+  const mates = matesOf(roster, hitter, [...SUM, "avg", "obp", "slg"]);
+  const s = (m: MetricId, r: object | undefined) => fmtValue(m, readMetric(r as never, m).value);
+  return (
+    <dl className="flex flex-wrap gap-x-8 gap-y-3">
+      <div><dt className="text-sm text-ink-2"><Term id="avg" /> / <Term id="obp" /> / <Term id="slg" /></dt><dd className="num whitespace-nowrap text-xl font-semibold">{s("avg", me)} / {s("obp", me)} / {s("slg", me)}</dd><dd className="num text-[13px] text-ink-3">Teammates {s("avg", mates)} / {s("obp", mates)} / {s("slg", mates)}</dd></div>
+      {SUM.map((m) => { const v = readMetric(me, m); return <div key={m}><dt className="text-sm text-ink-2"><Term id={m} /></dt><dd className="text-xl font-semibold"><Val v={v} sample={m !== "ops"} /></dd><dd className="text-[13px]"><Diff id={m} diff={gap(v, readMetric(mates, m))} /></dd></div>; })}
+    </dl>
+  );
+}
+
+function ScoutTab({ hitter }: { hitter: string }) {
+  const { result, progress } = useScan(true);
+  const src = result?.findings ?? progress?.findings;
+  return <div className="space-y-6"><Section title="Auto-Scout" sub="From the team scan, so his numbers are always set against the same teammates."><ScanStatus /></Section>{src ? <FindingList findings={src.filter((f) => f.hitter === hitter)} perGroup={6} /> : null}</div>;
 }
 
 export function HitterProfile({ hitter }: { hitter: string }) {
-  const { status, where, filters } = useData();
-  const head = useDuckQuery(status === "ready" ? hitterHeaderSql(where, hitter) : null);
-  const pa = useDuckQuery(status === "ready" ? hitterPaSql(where, hitter) : null);
+  const { filters, setFilters, filter, hitters, periodText, teamLabel, user, updateUser } = useData();
+  const { roster, error, retry } = useRoster();
+  const router = useRouter();
+  const raw = useSearchParams().get("view");
+  const view: V = VIEWS.some((v) => v[0] === raw) ? (raw as V) : "overview";
+  const known = hitters.find((h) => h.name === hitter);
+  const moved = known ? null : hitters.find((h) => h.aliases.includes(hitter));
+  useEffect(() => {
+    if (moved) router.replace(hitterHref(moved.name));
+  }, [moved, router]);
+  useEffect(() => {
+    if (known) updateUser((u) => (u.recents[0] === hitter ? u : { ...u, recents: [hitter, ...u.recents.filter((r) => r !== hitter)].slice(0, 12) }));
+  }, [known, hitter, updateUser]);
+  const go = (v: string) => { window.history.pushState(null, "", v === "overview" ? window.location.pathname : `?view=${v}`); window.scrollTo({ top: 0 }); };
 
-  const { me, team } = useMemo(() => {
-    const rows = (head.data ?? []).map((r) => numify<HeaderRow>(r));
-    return { me: rows.find((r) => r.me) ?? null, team: rows.find((r) => !r.me) ?? null };
-  }, [head.data]);
-  const { pme, pteam } = useMemo(() => {
-    const rows = (pa.data ?? []).map((r) => numify<PaAgg & { me: boolean }>(r));
-    return { pme: rows.find((r) => r.me) ?? null, pteam: rows.find((r) => !r.me) ?? null };
-  }, [pa.data]);
-
-  if (status === "booting" || head.loading) return <div className="skeleton h-96" />;
-  if (status !== "ready") {
-    return (
-      <p className="text-sm text-ink-2">
-        No dataset loaded. <Link href="/" className="text-crimson-text underline">Load CSVs or the demo dataset</Link>.
-      </p>
-    );
-  }
-  if (!me) {
-    return (
-      <div className="rounded-lg border border-line bg-surface p-6 text-sm text-ink-2">
-        No pitches for <span className="text-ink">{displayName(hitter)}</span> with the current filters ({describeFilters(filters)}).{" "}
-        <Link href="/" className="text-crimson-text underline">Back to roster</Link>
-      </div>
-    );
-  }
-
-  const s = slash(pme);
-  const ts = slash(pteam);
-  const bats = me.sides > 1 ? "Switch" : me.side_any === "L" ? "Bats L" : me.side_any === "R" ? "Bats R" : "";
-  const sw = vs({ num: me.sw, den: me.n }, team ? { num: team.sw, den: team.n } : null);
-  const fr = vs({ num: me.frz, den: me.iz }, team ? { num: team.frz, den: team.iz } : null);
-  const hf = vs({ num: me.hfrz, den: me.hz }, team ? { num: team.hfrz, den: team.hz } : null);
-  const ch = vs({ num: me.ch, den: me.oz }, team ? { num: team.ch, den: team.oz } : null);
-  const wh = vs({ num: me.wh, den: me.sw }, team ? { num: team.wh, den: team.sw } : null);
-  const fp = vs({ num: me.fp_sw, den: me.fp_n }, team ? { num: team.fp_sw, den: team.fp_n } : null);
-  const tw = vs({ num: me.ts_wh, den: me.ts_sw }, team ? { num: team.ts_wh, den: team.ts_sw } : null);
-  const k = vs({ num: pme?.k ?? 0, den: pme?.pa ?? 0 }, pteam ? { num: pteam.k, den: pteam.pa } : null);
-  const bb = vs({ num: pme?.bb ?? 0, den: pme?.pa ?? 0 }, pteam ? { num: pteam.bb, den: pteam.pa } : null);
-
+  if (!known) return moved ? <Skeleton className="h-96" /> : <Empty title={`No hitter named ${displayName(hitter)}`} action={<Link className={btn()} href="/hitters">All hitters</Link>}>He may have been merged into another name, or the dataset changed.</Empty>;
+  const me = roster?.find((r) => r.batter_name === hitter);
+  const fav = user.favorites.includes(hitter);
+  const outside = filters.team !== "ALL" && known.team !== filters.team && roster && !me;
+  const chips = describeFilter({ ...filter, dateFrom: undefined, dateTo: undefined, lastPA: undefined, lastGames: undefined });
+  const p = { hitter, roster: roster ?? [] };
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl font-semibold tracking-tight">{displayName(hitter)}</h1>
-            {bats ? <Badge tone="neutral">{bats}</Badge> : null}
-            <Badge tone="crimson">Hitter profile</Badge>
+      <header className="space-y-4">
+        <nav aria-label="Breadcrumb" className="text-sm text-ink-2"><Link href="/hitters" className="hover:text-ink hover:underline">Hitters</Link> <span className="text-ink-3">/</span> {displayName(hitter)}</nav>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h1 className="text-[32px] font-semibold leading-10 tracking-tight">{displayName(hitter)}</h1>
+            <p className="num text-ink-2">{me ? [SIDE_LABEL[me.side ?? ""], `${me.games} games`, `${me.overall_pa} PA`, `${readMetric(me, "pitches").den.toLocaleString()} pitches`, `${fmtDate(me.first_date)} to ${fmtDate(me.last_date)}`].filter(Boolean).join(" · ") : " "}</p>
+            <p className="text-sm text-ink-3">{periodText}{chips.length ? `, ${chips.map((c) => c.label).join(", ")}` : ""}. Compared with {teamLabel === "Alabama" ? "Alabama teammates" : `other hitters (${teamLabel})`}.</p>
           </div>
-          <p className="num mt-1 text-xs text-ink-3">
-            {me.games} games · {me.first_date} → {me.last_date} · {describeFilters(filters)} · “tm” = teammates in the same filter
-          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button aria-pressed={fav} onClick={() => updateUser((u) => ({ ...u, favorites: fav ? u.favorites.filter((f) => f !== hitter) : [...u.favorites, hitter] }))}><Star className={cn(fav && "fill-warn text-warn")} aria-hidden />{fav ? "Favorite" : "Add favorite"}</Button>
+            <Link className={btn()} href={`/compare?h=${encodeURIComponent(hitter)}`}><ArrowLeftRight aria-hidden /> Compare</Link>
+            <Link className={btn("primary")} href={`/reports?h=${encodeURIComponent(hitter)}`}><FileText aria-hidden /> Generate report</Link>
+          </div>
         </div>
-      </div>
-
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
-        <Stat label="PA" value={pme?.pa ?? "—"} sub={`${me.n} pitches`} />
-        <Stat label="AVG/OBP/SLG" className="col-span-2" value={<span className="text-base">{fmtAvg(s.avg)}/{fmtAvg(s.obp)}/{fmtAvg(s.slg)}</span>} sub={`tm ${fmtAvg(ts.avg)}/${fmtAvg(ts.obp)}/${fmtAvg(ts.slg)}`} />
-        <Stat label="K%" value={k.value} sub={`${k.sub}${pme ? ` · ${pme.kl} looking` : ""}`} />
-        <Stat label="BB%" value={bb.value} sub={bb.sub} />
-        <Stat label="Swing%" value={sw.value} sub={sw.sub} />
-        <Stat label="Freeze%" value={fr.value} sub={fr.sub} />
-        <Stat label="Heart Freeze%" value={hf.value} sub={hf.sub} />
-        <Stat label="Chase%" value={ch.value} sub={ch.sub} />
-        <Stat label="Whiff%" value={wh.value} sub={wh.sub} />
-        <Stat label="1st-Pitch Swing" value={fp.value} sub={fp.sub} />
-        <Stat label="2-Strike Whiff" value={tw.value} sub={tw.sub} />
-      </div>
-
-      <Tabs defaultValue="counts">
-        <TabsList>
-          <TabsTrigger value="counts">Counts</TabsTrigger>
-          <TabsTrigger value="freeze">Freeze Report</TabsTrigger>
-          <TabsTrigger value="sequencing">Sequencing &amp; Tunnels</TabsTrigger>
-          <TabsTrigger value="situational">Situational</TabsTrigger>
-          <TabsTrigger value="scout">Auto-Scout</TabsTrigger>
-          <TabsTrigger value="zone">Zone</TabsTrigger>
-          <TabsTrigger value="log">PA Log</TabsTrigger>
-        </TabsList>
-        <TabsContent value="counts">
-          <CountPanel hitter={hitter} />
-        </TabsContent>
-        <TabsContent value="freeze">
-          <FreezePanel hitter={hitter} />
-        </TabsContent>
-        <TabsContent value="sequencing">
-          <SequencePanel hitter={hitter} />
-        </TabsContent>
-        <TabsContent value="situational">
-          <SituationalPanel hitter={hitter} />
-        </TabsContent>
-        <TabsContent value="scout">
-          <ScoutResults hitter={hitter} autoRun />
-        </TabsContent>
-        <TabsContent value="zone">
-          <ZonePanel hitter={hitter} />
-        </TabsContent>
-        <TabsContent value="log">
-          <PaLogPanel hitter={hitter} />
-        </TabsContent>
-      </Tabs>
+      </header>
+      {error ? <ErrorNote error={error} retry={retry} /> : !roster ? <><Skeleton className="h-20" /><Skeleton className="h-[520px]" /></> : !me ? (
+        <Empty title="He has no pitches under the current filters" action={outside ? <Button onClick={() => setFilters({ team: known.team || "ALL" })}>Switch the team filter to {known.team === OUR_TEAM_CODE ? "Alabama" : known.team || "every hitter"}</Button> : undefined}>{outside ? "The team filter leaves him out." : `His data runs from ${fmtDate(known.first)} to ${fmtDate(known.last)}.`}</Empty>
+      ) : (
+        <>
+          <SummaryRow hitter={hitter} roster={roster} />
+          <Traits hitter={hitter} roster={roster} />
+          <div role="tablist" aria-label="Profile sections" className="flex gap-1 overflow-x-auto border-b border-line-strong" onKeyDown={(e) => {
+            const i = VIEWS.findIndex((v) => v[0] === view), d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+            if (d) { const n = VIEWS[(i + d + VIEWS.length) % VIEWS.length][0]; go(n); document.getElementById(`tab-${n}`)?.focus(); }
+          }}>
+            {VIEWS.map(([id, label]) => <button key={id} id={`tab-${id}`} type="button" role="tab" aria-selected={view === id} tabIndex={view === id ? 0 : -1} onClick={() => go(id)} className={cn("-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-[15px]", view === id ? "border-crimson-hi font-medium text-ink" : "border-transparent text-ink-2 hover:text-ink")}>{label}</button>)}
+          </div>
+          <div role="tabpanel" aria-labelledby={`tab-${view}`}>
+            {view === "overview" ? <Overview {...p} go={go} /> : view === "discipline" ? <Discipline {...p} /> : view === "counts" ? <Counts {...p} /> : view === "freeze" ? <Freeze {...p} /> : view === "sequences" ? <Sequences {...p} /> : view === "situational" ? <Situational {...p} /> : view === "zone" ? <Zone {...p} /> : view === "trends" ? <Trends {...p} /> : view === "scout" ? <ScoutTab hitter={hitter} /> : <PaLog {...p} />}
+          </div>
+        </>
+      )}
     </div>
   );
 }
