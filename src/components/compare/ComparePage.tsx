@@ -104,6 +104,8 @@ function Body({ cols, minN, minPA }: { cols: Col[]; minN: number; minPA: number 
   const [win, setWin] = useState<"25" | "50" | "100">("50");
   const [samples, setSamples] = useState(true);
   const two = cols.length === 2;
+  // One hitter in two periods reads as a change over time: later minus earlier.
+  const change = two && cols[0].hitter === cols[1].hitter;
   const counts = useQuery(union(cols, { c: "count_str" }, COUNT_METRICS));
   const types = useQuery(union(cols, { t: "pitch_type" }, PM));
   const seqs = useQuery(union(cols, { p: "prev_pitch_group", g: "pitch_group" }, ["whiff", "chase"], "prev_pitch_group IS NOT NULL"));
@@ -114,9 +116,9 @@ function Body({ cols, minN, minPA }: { cols: Col[]; minN: number; minPA: number 
   const see = (c: Col, m: MetricId, cond: string, t: string) => openSet({ title: `${displayName(c.hitter)}: ${t}`, sub: c.sub, where: `${c.where} AND ${cond} AND (${METRICS[m].den})`, highlight: METRICS[m].num, metric: m });
   const row = (label: ReactNode, key: string, m: MetricId, get: (i: number) => Row | null | undefined, cond?: string, title?: string) => {
     const vs = cols.map((_, i) => readMetric(get(i), m));
-    return <tr key={key}><td>{label}</td>{vs.map((v, i) => <td key={cols[i].key}>{cond && v.value !== null ? <button type="button" className="hover:underline" onClick={() => see(cols[i], m, cond, title ?? key)}><Val v={v} sample={samples} /></button> : <Val v={v} sample={samples} />}</td>)}{two ? <td><Diff id={m} diff={gap(vs[0], vs[1])} /></td> : null}</tr>;
+    return <tr key={key}><td>{label}</td>{vs.map((v, i) => <td key={cols[i].key}>{cond && v.value !== null ? <button type="button" className="hover:underline" onClick={() => see(cols[i], m, cond, title ?? key)}><Val v={v} sample={samples} /></button> : <Val v={v} sample={samples} />}</td>)}{two ? <td><Diff id={m} diff={change ? gap(vs[1], vs[0]) : gap(vs[0], vs[1])} /></td> : null}</tr>;
   };
-  const gapHead = two ? <th scope="col">{cols[0].label.split(" ").at(-1)} minus {cols[1].label.split(" ").at(-1)}</th> : null;
+  const gapHead = change ? <th scope="col">Change, first to second</th> : two ? <th scope="col">{cols[0].label.split(" ").at(-1)} minus {cols[1].label.split(" ").at(-1)}</th> : null;
   const opt = (ids: readonly MetricId[]) => ids.map((m) => ({ value: m, label: m === "pitches" ? "Pitch frequency" : METRICS[m].name }));
   const missing = cols.filter((c) => !me(c));
   if (missing.length) return <Empty title={`No pitches for ${missing.map((c) => c.label).join(" and ")} with these filters`}>Widen the dates or reset the filters.</Empty>;

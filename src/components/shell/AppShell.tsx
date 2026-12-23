@@ -75,7 +75,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             {NAV.map((n) => link(n, cn("flex items-center whitespace-nowrap border-b-2 px-2.5 text-sm font-medium transition-colors xl:px-3", on(n.href) ? "border-crimson-hi" : "border-transparent")))}
           </nav>
           <div className="ml-auto flex items-center gap-1">
-            <Button size="sm" onClick={() => setFind(true)} className="text-ink-2 xl:w-44 xl:justify-start"><Search aria-hidden /><span className="hidden sm:inline">Find a hitter</span><kbd className="ml-auto hidden font-sans text-xs text-ink-3 xl:inline">/</kbd></Button>
+            <Button size="sm" aria-label="Find a hitter" onClick={() => setFind(true)} className="text-ink-2 xl:w-44 xl:justify-start"><Search aria-hidden /><span className="hidden sm:inline">Find a hitter</span><kbd className="ml-auto hidden font-sans text-xs text-ink-3 xl:inline">/</kbd></Button>
             <Button size="sm" variant="ghost" onClick={methodology} aria-label="How the numbers work" title="How the numbers work"><BookOpen aria-hidden /><span className="hidden 2xl:inline">Methodology</span></Button>
             <Link href="/present" className={btn("ghost", "sm", "hidden md:inline-flex")} title="Presentation mode" aria-label="Presentation mode"><MonitorPlay aria-hidden /><span className="hidden 2xl:inline">Present</span></Link>
             <Menu trigger={<Button size="sm" variant="ghost" aria-label="Theme" title="Theme"><ThemeIcon aria-hidden /></Button>} items={[{ label: "Dark", onSelect: () => setTheme("dark") }, { label: "Light", onSelect: () => setTheme("light") }, { label: "Match this device", onSelect: () => setTheme("system") }]} />

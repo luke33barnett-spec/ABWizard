@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { generateDemoFiles } from "../src/lib/mock-data";
 import { ingestCsvFiles } from "../src/lib/ingest";
 import { createNodeDb } from "../scripts/node-db";
-import { runScan, type Finding, type ScanResult, type ScanRun } from "../src/lib/scanner";
+import { rateLabel, runScan, type Finding, type ScanResult, type ScanRun } from "../src/lib/scanner";
 import { whereSql } from "../src/lib/stats/filters";
 import { METRICS, metricCols, readMetric } from "../src/lib/stats/registry";
 
@@ -53,6 +53,11 @@ test("findings are complete, ranked, and honest about evidence", () => {
     if (METRICS[f.metric].direction === "neutral") assert.equal(f.tone, "habit");
     assert.ok(!/significant|because|causes/i.test(f.headline + f.review), f.headline);
   }
+});
+
+test("evidence names its statistic when the headline states the opposite rate", () => {
+  assert.equal(rateLabel({ headline: "Takes 95.0% of fastballs", value: { num: 5, den: 100 }, metric: "swing" }), "Swing Rate ");
+  assert.equal(rateLabel({ headline: "Swings at 73.0% of 4-seamers", value: { num: 73, den: 100 }, metric: "swing" }), "");
 });
 
 test("pure noise yields almost nothing labelled Strong", async () => {

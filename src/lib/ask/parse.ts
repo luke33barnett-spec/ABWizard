@@ -502,9 +502,9 @@ export function parseQuestion(question: string, env: AskEnv, opts: ParseOptions 
     else return { status: "clarify", prompt: "Which hitter do you mean? Open a hitter's profile or name them in the question.", partial: { metrics, filter }, options: env.players.filter((e) => e.ours).slice(0, 6).map((e) => ask(displayName(e.name), `${displayName(e.name)}: ${raw}`)) };
   }
 
-  // Words nothing understood. If the question would otherwise quietly become a team question, ask instead of guessing.
+  // Words nothing understood. If the question would otherwise quietly become about the team or the previous hitter, ask instead of guessing.
   const leftover = unusedWords(t.s);
-  if (leftover.length && !players.length && !teamWord && !isWho && !followUp && !search && metrics.length > 0) {
+  if (leftover.length && !players.length && !teamWord && !isWho && !search && (followUp ? !pronoun : metrics.length > 0)) {
     const w = leftover.join(" ");
     return { status: "clarify", prompt: `I did not recognize “${w}”. If that is a hitter, no one by that name is in the imported data.`, partial: { metrics, filter }, options: [ask("Answer for the whole team", raw.replace(nameRe(leftover[0]), (_, p: string | undefined) => `the team${p ?? ""}`)), ...env.players.filter((e) => e.ours).slice(0, 5).map((e) => ask(displayName(e.name), raw.replace(nameRe(leftover[0]), (_, p: string | undefined) => `${displayName(e.name)}${p ?? ""}`)))] };
   }

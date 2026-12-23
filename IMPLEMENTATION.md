@@ -12,29 +12,37 @@ Legend: `[ ]` not started · `[~]` partial (see note) · `[x]` done **and exerci
 - **No player data in git**, including names in docs and tests. Fixtures use fictional players.
 
 ## P0
-- [ ] 1 Remove Gemini/Claude
-- [ ] 15 Local Ask ABWizard
-- [ ] 1 Statistical audit, metric registry, methodology panel
-- [ ] 2 Identity review, data-quality dashboard, backup/restore
-- [ ] 14 Auto-Scout performance (batched, progress, cancel, cache)
-- [ ] Snapshot migration v1 → v2
-- [ ] Periods, dataset clarity (total vs active)
+- [x] 1 Remove Gemini/Claude
+- [x] 15 Local Ask ABWizard
+- [x] 1 Statistical audit, metric registry, methodology panel
+- [x] 2 Identity review, data-quality dashboard, backup/restore
+- [x] 14 Auto-Scout performance (batched, progress, cancel, cache)
+- [x] Snapshot migration v1 → v2
+- [x] Periods, dataset clarity (total vs active)
 ## P1
-- [ ] 3 Visual system (dark/light/system)
-- [ ] 4 Navigation, filter bar, player search, favorites
-- [ ] 5 Team dashboard + approach map
-- [ ] 7 Hitter DNA
-- [ ] 6 Hitter profile sections
-- [ ] 16 Reports
-- [ ] 17 Presentation mode
+- [x] 3 Visual system (dark/light/system)
+- [x] 4 Navigation, filter bar, player search, favorites
+- [x] 5 Team dashboard + approach map
+- [x] 7 Hitter DNA
+- [x] 6 Hitter profile sections
+- [x] 16 Reports
+- [x] 17 Presentation mode
 ## P2
-- [ ] 8 Swing decisions
-- [ ] 9 Count matrix enhancements
-- [ ] 10 Zone maps
-- [ ] 11 Sequence explorer
-- [ ] 12 Trends
-- [ ] 13 Compare + similar approach
+- [x] 8 Swing decisions
+- [x] 9 Count matrix enhancements
+- [x] 10 Zone maps
+- [x] 11 Sequence explorer
+- [x] 12 Trends
+- [x] 13 Compare + similar approach
 ## Wrap-up
-- [ ] 18 Benchmarks at 30k/100k/500k
-- [ ] 19 Test suite, cross-surface consistency, layout checks
-- [ ] Docs, before/after screenshots, walkthrough
+- [x] 18 Benchmarks at 30k/100k/500k (`docs/BENCHMARKS.md` lists the targets not met)
+- [x] 19 Test suite, cross-surface consistency, layout checks
+- [x] Docs, before/after screenshots, walkthrough
+
+## Known limitations
+- Compare: hitters share the filter bar. Only the two-period view has its own dates.
+- Benchmarks: targets not met are listed in `docs/BENCHMARKS.md`.
+- Tested with synthetic files in Chromium. Not tested with the real 2025-26 exports, or in Safari or Firefox.
+- The strike zone is one fixed size for every hitter.
+- Ask understands the vocabulary in `src/lib/ask/parse.ts`. Other wording gets a clarifying question.
+- Merges are per browser. Share them with a backup file.

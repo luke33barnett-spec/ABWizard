@@ -233,7 +233,7 @@ const pc = (c: Counted) => `${((c.num / c.den) * 100).toFixed(1)}%`;
 const inverse = (c: Counted): Counted => ({ num: c.den - c.num, den: c.den });
 
 /** Names the statistic when the headline states its opposite ("Takes 95%" from a 5% swing rate). */
-export const rateLabel = (f: Pick<Finding, "headline" | "value" | "metric">): string => (f.headline.includes(pc(f.value)) || !f.value.num ? "" : `${METRICS[f.metric].name} `);
+export const rateLabel = (f: Pick<Finding, "headline" | "value" | "metric">): string => (` ${f.headline}`.includes(` ${pc(f.value)}`) || !f.value.num ? "" : `${METRICS[f.metric].name} `);
 
 /** Says the finding in the direction a coach would: "takes" when swing rate is low, and so on. */
 function headline(metric: MetricId, high: boolean, s: string, v: Counted): string {

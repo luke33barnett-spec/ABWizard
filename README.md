@@ -1,72 +1,48 @@
-# ABWizard — Alabama Baseball hitter sequence, count & freeze intelligence
+# ABWizard
 
-ABWizard turns pitch-by-pitch TrackMan / TruMedia CSV exports into a profile for every Alabama hitter, focused on **what each hitter does in specific counts and situations**: when he swings, when he **freezes** on hittable strikes, what pulls him out of the zone, and which two-pitch tunnels and velocity changes beat him.
+Pitch-level analysis for University of Alabama hitters: what each hitter does in each count, on each pitch, after each sequence, and when he freezes.
 
-All pitch data stays in the browser. CSVs are parsed and queried locally with **DuckDB-WASM** and saved in IndexedDB. The only thing that ever reaches a server is the optional AI route, and it only receives the schema, the question, and small result summaries.
+Everything runs in the browser. TrackMan and TruMedia CSV files are read, stored and analyzed on your computer. There is no AI service, account, key or fee, and it works with the network off once loaded.
 
-> Architectural source of truth: [`CLAUDE.md`](./CLAUDE.md) (original spec + owner addenda + implementation decisions).
-
-## What's in it
-
-| Page | What it answers |
+| Page | What it is for |
 |---|---|
-| **Team** | Roster table (PA, slash line, K%, looking K%, BB%, Swing%, **Freeze%**, Heart Freeze%, Chase%, Whiff%, 1st-pitch swing%, 2-strike whiff%, Hard-Hit%), each cell tinted vs the roster average. |
-| **Hitter profile** (`/hitters/[name]`) | **Counts**: 12-count matrix (swing/take/freeze/chase/whiff/foul/hard-hit, any pitch type) vs teammates in the same count, count × pitch-type grid, and a count-flow diagram of how his PAs move and end. **Freeze Report**: freeze% by count, pitch type, previous pitch, two-strike location, zone, plus every called third strike. **Sequencing & Tunnels**: previous → current pitch matrix, reaction after whiffs, freezes and takes, velo-gap traps, Hard/Soft archetypes. **Situational**: vs RHP/LHP, outs, runners, PA # in game, repeat looks, innings. **Auto-Scout**, **Zone**, and **PA Log** tabs. |
-| **Auto-Scout** | One click runs 31 parameterized SQL probes and ranks hitter-specific findings with significance tests. Findings are grouped into count locks, freeze alerts, chase triggers, 2-pitch tunnels, velo/sightline traps, sequence archetypes, first-pitch, two-strike, situational, and damage. Every card shows `pct (num/den)`, the sample, the delta vs its baseline, and **Visualize & Inspect PAs**. |
-| **Ask ABWizard** | Ask a question in plain English and get the DuckDB SQL behind the answer, run in the browser: an executive answer, a strike zone / count matrix / bar visual, and the generated SQL drawer. It uses **Gemini** (`GEMINI_API_KEY`) or **Claude** (`ANTHROPIC_API_KEY`) when a key is set, and an offline **Local Smart Query Parser** otherwise. It also has a **SQL Playground**. |
-| **Data** | CSV drop zone (1–50+ files), dataset health and schema-mapping report, column dictionary, clear data. |
+| **Team** | Team line, what stands out, the approach map, and a sortable roster you can export |
+| **Hitters** | A profile for each hitter: DNA, discipline, counts, freeze report, sequencing, situations, zone, trends, findings, PA log |
+| **Compare** | Two to four hitters, or one hitter in two periods |
+| **Auto-Scout** | 46 checks across the roster, ranked, with evidence labels and the pitches behind each one |
+| **Ask ABWizard** | Questions in plain English, answered by local rules |
+| **Reports** | One-page or three-page reports for print, PDF or PNG |
+| **Data** | Import, backup, data quality, player merges, dates and game tags |
+| **Presentation mode** | Nine guided steps for a projector |
 
-Clicking any pitch, count cell, bar or row opens the **PA Sequence Inspector**: a numbered pitch-by-pitch replay on the strike zone with velo, location, call, and result.
-
-## Getting started
-
-```bash
-npm install          # also copies the DuckDB-WASM bundles into public/duckdb
-npm run dev          # http://localhost:3000
-```
-
-Click **Load Demo Alabama Hitter Dataset**, a seeded, simulated 40-game season with fictional hitters and planted tendencies, or drop real exports.
-
-Optional, in `.env.local` (see `.env.example`). Set **one** AI key:
+## Run it
 
 ```bash
-GEMINI_API_KEY=...             # Gemini (default model gemini-3.8-flash; override with GEMINI_MODEL)
-# or
-ANTHROPIC_API_KEY=...          # Claude (default model claude-sonnet-5-5; override with ANTHROPIC_MODEL)
-
-ABWIZARD_ACCESS_CODE=...       # recommended on any public URL
-# AI_PROVIDER=gemini           # only needed if both keys are set (Claude wins otherwise)
+npm install
 ```
-
-## Checks
 
 ```bash
-npm run lint
-npm run typecheck
-npm run verify:data   # demo CSVs → mapper → DuckDB (native 1.4.3, same engine as the browser) → every derived column,
-                      # every panel query, the Auto-Scout re-finding each planted tendency, the offline parser, SQL guard
-npm run verify:ai     # Gemini/Claude providers through the real SDKs + /api/analyze, network stubbed (no keys needed)
-npm run build
+npm run dev
 ```
 
-## Deploying to Vercel
+Open http://localhost:3000 and import files, or load the fictional demo data. Needs Node.js 22 or newer and no environment variables.
 
-1. Import `luke33barnett-spec/ABWizard` in Vercel (framework preset: Next.js, default build command, Node.js 22+).
-2. Under **Settings → Environment Variables**, optionally set `GEMINI_API_KEY` (or `ANTHROPIC_API_KEY`) and `ABWIZARD_ACCESS_CODE`, then **redeploy**. Vercel applies variables only to new deployments.
-3. Check `https://<your-site>/api/analyze`. It shows which provider and model are active.
+## Check it
 
-`/api/analyze` sets `maxDuration = 300`, which is Vercel's default and maximum on Hobby with **Fluid compute**, on by default for new projects. If a deploy fails with a `maxDuration` error, turn on Fluid compute under **Settings → Functions**.
+```bash
+npm run check
+```
 
-The DuckDB-WASM bundles are copied from `node_modules` during `postinstall`/`prebuild`, so nothing large is committed.
+That runs lint, types, tests and the production build.
 
-## Data notes
+## Documentation
 
-- **TrackMan v3** exports contain both teams. By default only Alabama batters (`BatterTeam = ALA_CRI`) appear; switch **Batters → All** to scout opponents.
-- **PlateLocSide** in Alabama's TrackMan exports is positive toward **third base**. The mapper detects this per file from `RelSide` and normalizes everything to the catcher's view (+ = first-base side). Inside and away are always computed relative to the hitter.
-- **TruMedia** exports without PA or pitch counters are reconstructed from batter changes and count resets. "First Last" names merge with TrackMan's "Last, First".
-- Re-uploading overlapping files is safe: pitches are de-duplicated by `PitchUID` (or a synthesized key).
-- Runner and base-state splits only appear for exports that include runner columns.
+- [How ABWizard calculates](docs/METHODOLOGY.md)
+- [Ask ABWizard](docs/ASK.md): how it reads questions, with examples
+- [Data, backup and deployment](docs/DATA_AND_DEPLOYMENT.md): read this before upgrading or changing computers
+- [Five-minute walkthrough](docs/PRESENTATION.md)
+- [Benchmarks](docs/BENCHMARKS.md)
+- [Before and after screenshots](docs/screenshots)
+- [CLAUDE.md](CLAUDE.md): architecture and decisions
 
-## Stack
-
-Next.js 16 (App Router, Turbopack, Cache Components) · TypeScript strict · Tailwind CSS 4 · shadcn-style components on Radix · Lucide · DuckDB-WASM 1.32 (core features only, no runtime extension downloads) · PapaParse · Google Gen AI SDK (Gemini function calling) and Anthropic SDK (Claude tool use).
+Never commit player data. Git ignores `.csv` and `.abw` files.

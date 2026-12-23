@@ -117,6 +117,9 @@ test("“his” after a team ranking asks who, instead of ranking the team again
   assert.equal(r.status, "clarify");
   check("his whiff rate", { intent: "stat", players: ["Vance, Eli"], metrics: ["whiff"], filter: {} }, parse("What is his whiff rate?", q));
 });
+for (const q of ["What is Lebrunn's whiff rate?", "How about Lebrunn against sliders?", "What about Lebrunn?"]) test(`an unknown name in a follow-up is not answered as the previous hitter: ${q}`, () => {
+  assert.equal(parseQuestion(q, ENV, { previous: parse("What is Tidwell's freeze rate?") }).status, "clarify");
+});
 test("words that were not understood are named in the answer's notes", () => {
   const r = parseQuestion("What is Vance's chase rate purple?", ENV);
   assert.ok(r.status === "ok" && r.notes.some((n) => /did not understand “purple”/.test(n)), JSON.stringify(r));

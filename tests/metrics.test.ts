@@ -1,4 +1,5 @@
 /** Every core metric against numbers worked out by hand from tests/helpers.ts → fixtureRows(). */
+import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { dbWith, fixtureRows, HEART, LOW, pa } from "./helpers";
@@ -168,4 +169,12 @@ test("statistics helpers", () => {
   assert.deepEqual([1, 2, 2, 4].map((v) => percentileRank([1, 2, 2, 4], v)), [0, 50, 50, 100]);
   assert.deepEqual([1, 2].map((v) => percentileRank([1, 2], v, false)), [100, 0]);
   assert.equal(percentileRank([5], 5), null);
+});
+
+test("the methodology document lists every statistic with its real denominator and minimum", () => {
+  const doc = readFileSync(new URL("../docs/METHODOLOGY.md", import.meta.url), "utf8");
+  for (const id of METRIC_IDS) {
+    const m = METRICS[id];
+    assert.ok(doc.includes(`| ${m.name} (${m.abbr}) | ${m.numerator} | ${m.denominator} | ${m.minSample || "—"} |`), m.name);
+  }
 });

@@ -11,103 +11,71 @@ disagree, **A wins**.
 
 ## A. Owner Addenda & Implementation Decisions (read first)
 
-### A.1 Owner addenda (from the project owner, after the original spec)
+### A.1 Owner addenda
 
-1. **This is a tool for University of Alabama hitters.** CSVs contain at-bat data
-   for many different hitters, so the app is organized around **hitter profiles**
-   (roster → profile), like the sister app `luke33barnett-spec/Bama-Baseball-Stats`.
-   TrackMan v3 exports contain both teams; by default only Alabama hitters
-   (`BatterTeam = 'ALA_CRI'`, the same code the sister app uses) populate the roster.
-   The team filter can be switched to "All batters" for opponent scouting.
-2. **The point is count- and situation-specific behavior, not heat maps.** What do
-   our hitters tend to do, and *when*? When do they **freeze** (take hittable
-   strikes)? Count is critical, pitch type is critical. Heat maps are fine but
-   secondary. Every profile leads with count/pitch-type/sequence analysis.
+1. **This is a tool for University of Alabama hitters.** The app is organized around hitter profiles. TrackMan exports contain both teams; by default only Alabama hitters (`BatterTeam = 'ALA_CRI'`) appear. "All" shows every batter.
+2. **The point is count- and situation-specific behavior, not heat maps.** What do our hitters do, and when? When do they freeze? Count and pitch type come first.
 3. **Add graphics wherever they make the data clearer.**
+4. **Version 2 overhaul** (`docs/V2_SPEC.md`, verbatim). Its nonnegotiable list overrides Section B: no AI provider, key, subscription or fee of any kind; data stays in the browser; never clear or force a re-import of saved data; fall 2025 and spring 2026 are both intentional; no fabricated numbers; no player data in git (names in docs and tests are fictional).
 
-### A.2 Implementation decisions (deviations from Section B, with reasons)
+### A.2 Deviations from Section B
 
-| Spec said | Built with | Why |
+| Section B | Built | Why |
 |---|---|---|
-| Next.js 15 | **Next.js 16.4** (App Router, Turbopack, `cacheComponents`) | 15 is backport-only; the sister app already runs 16 on Vercel. Read `node_modules/next/dist/docs/` before changing framework code. |
-| `next.config.mjs` webpack WASM rules | DuckDB-WASM bundles **self-hosted** from `public/duckdb/` (copied from `node_modules` by `scripts/copy-duckdb-assets.mjs` on `postinstall`/`prebuild`; gitignored) | No bundler WASM handling needed, works identically under Turbopack and on Vercel, no CDN dependency. |
-| Claude 3.7 / 3.5 Sonnet, or OpenAI | **Two providers, chosen by server env: Gemini** (`@google/genai`, `GEMINI_API_KEY`, default `gemini-3.8-flash`, override `GEMINI_MODEL`) **or Claude** (`@anthropic-ai/sdk`, `ANTHROPIC_API_KEY`, default `claude-sonnet-5-5`, override `ANTHROPIC_MODEL`). `AI_PROVIDER` picks when both keys are set (Claude otherwise). No OpenAI. | Owner asked for Gemini support; 3.x Sonnet models are retired. Both share one system prompt + tool specs (`src/lib/ai/prompt.ts`) and return the same provider-neutral turn, so the browser loop is provider-agnostic. Without a key, the Local Smart Query Parser + SQL Playground keep the app fully functional. |
-| `shadcn/ui` via CLI | shadcn-style components written in `src/components/ui/` (Radix + `cva` + `tailwind-merge`) | The shadcn registry is unreachable from the build sandbox; the components follow the same copy-in-source pattern. |
-| `enriched_pitches` SQL view | View `enriched_pitches_view` + **materialized table `enriched_pitches`** rebuilt after every ingest | Window functions (incl. cumulative sequence strings) are computed once, not on every scanner/query call. Always query `enriched_pitches`. |
-| PapaParse / Apache Arrow ingestion | PapaParse → schema mapper → staging CSV → DuckDB **core `read_csv`** with explicit column types | In DuckDB-WASM 1.32 the JSON and Parquet readers are *runtime-downloaded extensions* (fetched from extensions.duckdb.org): they fail offline/behind proxies and leak requests to a third party. Extension autoloading is disabled; only core DuckDB is used. |
-| OPFS / IndexedDB persistence | `pitches_raw` exported with core `COPY … (FORMAT CSV)`, **gzipped** (CompressionStream) and stored in **IndexedDB**; restored with the same `read_csv` path on load | Same core-only reason as above; round-trip losslessness is regression-tested. |
-| — | Auto-Scout compares count/pitch-type habits to **teammates in the same cell**; sequence effects to the hitter's **complement** (his other comparable pitches) and they must also separate him from teammates | Removes universal effects ("everyone takes 3-0", "everyone Ks more after 0-1") so cards are hitter-specific. z-score thresholds tighten for small samples. |
+| Next.js 15 | Next.js 16.4 (Turbopack, `cacheComponents`) | Read `node_modules/next/dist/docs/` before changing framework code. |
+| Webpack WASM rules | DuckDB-WASM self-hosted from `public/duckdb/`, copied by `scripts/copy-duckdb-assets.mjs` | No CDN, no bundler rules. |
+| Claude or OpenAI text-to-SQL, `/api/analyze` | **Removed.** `src/lib/ask/` is a deterministic parser and engine | Addendum 4. There are no API routes and no environment variables. |
+| Direct SQL Playground | **Removed.** Replaced by "Build a question" and a read-only "View calculation" | V2 spec: never execute user-entered SQL. |
+| `enriched_pitches` view | Materialized table rebuilt after an import or a merge | Window functions run once. |
+| Arrow ingestion | PapaParse → mapper → staging CSV → core `read_csv` | JSON and Parquet readers are runtime downloads in DuckDB-WASM. |
+| "Tunnel" analysis | "Pitch-pair separation" | The files have no trajectories. Never call it a measured tunnel. |
 
-### A.3 Metric vocabulary (used everywhere — UI, scanner, AI prompt)
+### A.3 Vocabulary
 
-Every rate is shown as `pct (num/den)`, e.g. `78.6% (11/14)`.
-
-| Metric | Numerator / Denominator |
-|---|---|
-| Swing% | swings / pitches |
-| Z-Swing% | swings on in-zone pitches / in-zone pitches |
-| **Freeze%** | **takes on in-zone pitches / in-zone pitches** (= 1 − Z-Swing%) |
-| Heart Freeze% | takes on `attack_zone='Heart'` / Heart pitches |
-| Chase% | swings on out-of-zone pitches / out-of-zone pitches |
-| Whiff% | whiffs / swings |
-| CSW-taken | called strikes / takes |
-| Looking K | PA-ending called strike three |
-| Hard-Hit% | balls in play with EV ≥ 95 mph / balls in play with EV |
-| Weak contact | in play with EV < 80 mph, or LA > 50° (popup) |
-
-Count buckets (`count_bucket`): `First Pitch` (0-0), `Hitter Ahead` (1-0, 2-0, 3-0, 2-1, 3-1),
-`Even` (1-1, 2-2), `Pitcher Ahead` (0-1, 0-2, 1-2), `Full` (3-2). `two_strikes` = strikes = 2.
-
-Strike zone: rulebook approximation `|plate_loc_side| ≤ 0.83 ft`, `1.5 ≤ plate_loc_height ≤ 3.5 ft`.
-Attack zones use normalized distance from zone center (Chebyshev, in half-zone units):
-Heart ≤ 0.67, Shadow ≤ 1.33, Chase ≤ 2.0, else Waste. Horizontal location is stored both
-in catcher's view (`plate_loc_side`, + = catcher's right / 1B side) and batter-relative
-(`loc_horizontal_rel` ∈ In/Middle/Away, `inside_offset` + = inside).
+`src/lib/stats/registry.ts` is the only definition of a statistic; `docs/METHODOLOGY.md` explains them. Every rate is shown as `78.6% (11/14)`. Descriptive statistics (swing, freeze) are never colored good or bad.
 
 ### A.4 Code map
 
 ```
-scripts/copy-duckdb-assets.mjs  copies DuckDB WASM + workers into public/duckdb
-src/lib/schema-mapper.ts        TrackMan/TruMedia header aliases + value normalizers → NormalizedPitch
-src/lib/duckdb.ts               client-only DuckDB-WASM singleton (Web Worker), query helpers
-src/lib/sql/schema.ts           pitches DDL, enriched view SQL, schema description for the LLM
-src/lib/ingest.ts               CSV files → mapper → DuckDB (dedupe by pitch_uid) → persistence
-src/lib/persistence.ts          IndexedDB key/value wrapper (gzipped CSV snapshot lives in duckdb.ts)
-src/lib/mock-data.ts            seeded synthetic TrackMan/TruMedia CSV generator w/ planted tendencies
-src/lib/filters.ts              global filters → SQL WHERE
-src/lib/metrics.ts              shared SQL metric fragments + formatters
-src/lib/tendency-scanner.ts     deterministic Auto-Scout query suite + ranking
-src/lib/local-query-parser.ts   offline NL → SQL builder (no API key)
-src/lib/sql-guard.ts            read-only single-statement check + filter-scoping CTE for untrusted SQL
-src/lib/ai/prompt.ts            server-only system prompt + provider-neutral tool specs (run_sql, present_answer)
-src/lib/ai/providers.ts         server-only provider selection + Claude/Gemini callers (error mapping)
-src/lib/ai/gemini-translate.ts  pure conversation ↔ Gemini contents translation (thought signatures preserved)
-src/lib/ai/client.ts            browser tool-use loop (runs SQL locally, sends ≤100-row summaries)
-scripts/verify-pipeline.ts      end-to-end regression checks (npm run verify:data)
-scripts/verify-ai.ts            provider checks through the real SDKs with fetch stubbed (npm run verify:ai)
-src/app/api/analyze/route.ts    Claude tool-use text-to-SQL relay (schema + question only; never raw CSV)
-src/components/...              dashboard, hitter profile panels, StrikeZonePlot, workbench, PA inspector
+src/lib/schema-mapper.ts, ingest.ts   CSV → normalized pitches (reports problems per file)
+src/lib/sql/schema.ts                 raw table, every derived column, enriched_pitches
+src/lib/identity.ts                   automatic normalization, merge suggestions, approved merges
+src/lib/duckdb.ts                     browser singleton, priority queue, snapshots, V1 migration
+src/lib/userdata.ts, backup.ts        merges, notes, reports, settings; .abw backup files
+src/lib/stats/                        registry, filters (→ SQL, bound), math, rolling
+src/lib/periods.ts                    seasons, custom periods, game tags, saved filters
+src/lib/profile.ts, dna.ts, trends.ts, sequence.ts, insights.ts, quality.ts, report.ts
+src/lib/scanner.ts                    Auto-Scout checks, false-discovery control, ranking
+src/lib/ask/                          parse → typed query → engine
+src/components/providers/             DataProvider (query cache), ScanProvider, PA inspector
+src/components/{team,hitter,compare,scout,ask,report,data,present}/   one folder per screen
+src/components/viz/, ui/              charts and controls
+tests/                                node:test on native DuckDB (same engine version as the browser)
+scripts/scale-data.ts                 synthetic data of any size for benchmarks
 ```
 
-### A.5 Data conventions worth knowing
+### A.5 Data conventions
 
-- **PlateLocSide sign.** Alabama's real TrackMan exports put + toward **third base** (verified in the sister app against RelSide: RHP +1.38 ft, LHP −2.02 ft). The mapper checks each file: if right-handed pitchers' mean `RelSide` is positive it flips side into catcher's view; without `RelSide`, TrackMan files are assumed flipped and TruMedia/Statcast-style `PlateX` is taken as-is. The health modal shows which rule each file used.
-- **Missing PA counters** (some TruMedia exports): a new PA starts when the half-inning or batter changes or the count resets to 0-0.
-- **Dedupe:** `pitch_uid` = TrackMan `PitchUID`, else a synthesized game|inning|half|PA|pitch|batter key. The same game exported by both TrackMan and TruMedia is *not* merged (different game ids).
-- **Team filter:** default `batter_team = 'ALA_CRI'`; the filter bar's "All" shows every batter (opponent scouting).
-- **Base state** exists only when the export has runner columns (TruMedia); TrackMan rows have `base_state = NULL`.
+- **PlateLocSide sign.** Alabama's TrackMan exports are positive toward third base. The mapper decides per file from right-handers' mean `RelSide` and stores catcher's view (+ = first-base side).
+- **Missing PA counters** (some TruMedia files): a new PA starts when the half-inning or batter changes or the count resets.
+- **Dedupe** by `pitch_uid`. The same game from two systems is reported, not merged.
+- **`pa_segment`** changes at a missing pitch or a pitching change. Sequence columns never cross it.
+- **`pa_is_complete`** gates every PA statistic.
+- Runner columns exist only in some files; otherwise they are NULL and the split is hidden.
 
 ### A.6 Verification
 
-`npm run verify:data` runs `scripts/verify-pipeline.ts` with native DuckDB **1.4.3** (the same engine version as DuckDB-WASM 1.32.0): demo CSV → mapper → SQL, integrity checks on every derived column, every panel SQL builder, the Auto-Scout rediscovering each tendency planted in `mock-data.ts`, the offline parser on all starter questions, the SQL guard, and the snapshot round-trip. Run it after touching the mapper, SQL, scanner or parser. `npm run verify:ai` checks the AI providers offline (translation unit tests + the real SDKs and POST handler with `fetch` stubbed); run it after touching anything in `src/lib/ai/` or the route.
+`npm run check` = lint, typecheck, tests, build. Tests compare the SQL with an independent JavaScript calculation, every screen's numbers with each other, planted tendencies with Auto-Scout, shuffled data with Auto-Scout, and Ask answers with separately written SQL. When adding a statistic, add it to the registry only, then to `docs/METHODOLOGY.md`.
 
 ### A.7 Guardrails
 
-- **Never** import `@duckdb/duckdb-wasm` in a Server Component or route handler. All DuckDB access goes through `src/lib/duckdb.ts`, which only runs in the browser.
-- `/api/analyze` receives schema, distinct values, the question, and small aggregated result sets — never uploaded CSV payloads.
-- LLM-generated SQL is validated client-side as a single read-only `SELECT`/`WITH` statement before execution, then wrapped in a CTE that shadows `enriched_pitches` with the global filters so the filter bar always applies.
-- `/api/analyze`: model + system prompt + tools are fixed server-side (clients send only messages), bodies are size/count-capped, and `ABWIZARD_ACCESS_CODE` should be set on any public deployment. Claude: forced `tool_choice` is not used (rejected by current Claude models); tools are `strict`. Gemini: function calling mode `ANY` (every turn is a tool call), JSON-Schema declarations, and each model turn's raw `parts` travel with the conversation as a `gemini_parts` block (with the `model` that produced them) so `thoughtSignature`s are replayed verbatim to the same model — never strip or rebuild them. Overload handling: 503/5xx retried with backoff, then `GEMINI_FALLBACK_MODELS` (default `gemini-3.7-flash,gemini-flash-lite-latest`) for a new question only; 429 and per-request timeouts (`GEMINI_ATTEMPT_TIMEOUT_MS`, default 40 s) move to the next model; 404 fallbacks are skipped; a model that rejects `thinkingLevel` is retried without it. Default `GEMINI_THINKING_LEVEL=low` (fast; SQL doesn't need deep thinking). The chain has a 110 s budget per turn under the route's `maxDuration = 300` (Vercel's Fluid-compute default and Hobby maximum) so the app — not the platform — always answers, with a readable error if Google is down.
-- Never re-enable DuckDB extension autoloading; stick to core SQL (CSV, window functions, lists).
+- Never import `@duckdb/duckdb-wasm` outside `src/lib/duckdb.ts`; it is browser-only.
+- **IndexedDB `abwizard` / `kv`:** `dataset-snapshot-v2` is Version 1's copy. Read it, never write it. V2 writes `dataset-snapshot-v3`, `user-data-v1` and `scan-cache-v1`. A failed restore must block saving.
+- Restore by column name, so older and newer snapshots both load.
+- Values reach SQL only as bound parameters or through allowlists.
+- Names merge only when a person approves. Similarity only suggests.
+- No request may leave the origin. Do not re-enable DuckDB extension autoloading.
+- Use `useQuery`/`useSplits`; do not call the database from components.
 
 ---
 
