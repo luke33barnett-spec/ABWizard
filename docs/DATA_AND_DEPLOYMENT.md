@@ -40,7 +40,7 @@ Open http://localhost:3000. No environment variables are needed.
 
 The app needs no environment variables, functions or paid features.
 
-1. **Preview (optional).** Automatic deployments are off for the `abwizard-v2-overhaul` branch in `vercel.json`. Remove the `git` entry and push to get a preview. A preview is a different address, so it starts empty. Version 1 has no backup export, so import CSV files there or use the demo data.
+1. **Preview.** Every push to a branch other than `main` builds a preview at its own address. A preview starts empty because it is a different address. Version 1 has no backup export, so import CSV files there or use the demo data.
 2. **Production.** Merge the branch into `main`. Vercel builds it with the settings you already have. Your data is there because the address is the same.
 3. **After it works.** Delete `GEMINI_API_KEY` and any other AI variables from Settings → Environment Variables, and delete the key in Google AI Studio. Version 1 still needs them until version 2 is live.
 

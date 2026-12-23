@@ -8,7 +8,7 @@ Legend: `[ ]` not started · `[~]` partial (see note) · `[x]` done **and exerci
 - **No AI.** All external providers, SDKs, the `/api/analyze` route and AI env vars are removed. Ask ABWizard is a typed, deterministic parser.
 - **SQL Playground removed** (spec Phase 15: "Never execute arbitrary user-entered SQL"). Replaced by the visual query builder and a read-only "View calculation" drawer.
 - **Data safety.** v1 snapshot key `dataset-snapshot-v2` is only ever read, never rewritten by v2; v2 writes `dataset-snapshot-v3`. Rolling back to v1 keeps working. IndexedDB version stays at 1 (no schema upgrade that could block or fail).
-- **Previews.** `vercel.json` turns off automatic Vercel deployments for this branch only. Delete that entry to get a (protected) preview.
+- **Previews.** Pushing this branch builds a Vercel preview (turned on at the owner's request). Production still deploys only from `main`.
 - **No player data in git**, including names in docs and tests. Fixtures use fictional players.
 
 ## P0
